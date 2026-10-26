@@ -215,9 +215,12 @@ app.post(
         studentYear,
         committeeId,
         position,
+        positionName,
         contactNumber,
         email,
       } = req.body;
+
+      const targetPosition = position || positionName;
 
       // 1. Mandatory field checks
       if (!fullName || typeof fullName !== "string" || !fullName.trim()) {
@@ -244,7 +247,7 @@ app.post(
           message: "Committee is required",
         });
       }
-      if (!position || typeof position !== "string" || !position.trim()) {
+      if (!targetPosition || typeof targetPosition !== "string" || !targetPosition.trim()) {
         return res.status(400).json({
           success: false,
           message: "Position is required",
@@ -270,7 +273,7 @@ app.post(
       const cleanPhone = contactNumber.replace(/[\s-]/g, "").trim();
       const cleanEmail = email.trim().toLowerCase();
       const cleanCommitteeId = committeeId.trim();
-      const cleanPosition = position.trim();
+      const cleanPosition = targetPosition.trim();
 
       // 2. Verify Committee exists & is active
       const committee = await prisma.culturalCommittee.findUnique({

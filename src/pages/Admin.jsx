@@ -1,196 +1,96 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import "./SportsAdmin.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 function Admin() {
+  // -------------------------------------------------------------
+  // AUTHENTICATION & SESSION STATE
+  // -------------------------------------------------------------
   const [password, setPassword] = useState("");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [adminRole, setAdminRole] = useState("admin");
   const [activeTab, setActiveTab] = useState("dashboard");
 
+  // -------------------------------------------------------------
+  // CORE SPORTS DATA
+  // -------------------------------------------------------------
   const [sports, setSports] = useState([]);
   const [entries, setEntries] = useState([]);
   const [matches, setMatches] = useState([]);
   const [liveMatches, setLiveMatches] = useState([]);
   const [pointTable, setPointTable] = useState([]);
   const [results, setResults] = useState([]);
+  const [departments, setDepartments] = useState([]);
 
-  const [selectedResultSport, setSelectedResultSport] =
-    useState("");
-
-  const [selectedResultCategory, setSelectedResultCategory] =
-    useState("");
-
-  const [registrationControls, setRegistrationControls] =
-    useState([]);
-
-  const [resultsLoading] = useState(false);
-  
+  // -------------------------------------------------------------
+  // UI STATUS & FEEDBACK
+  // -------------------------------------------------------------
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  const [selectedMatchSport, setSelectedMatchSport] =
-useState("");
+  // -------------------------------------------------------------
+  // REGISTRATIONS TAB STATE
+  // -------------------------------------------------------------
+  const [selectedRegSport, setSelectedRegSport] = useState("");
+  const [selectedRegCategory, setSelectedRegCategory] = useState("");
+  const [regSearchTerm, setRegSearchTerm] = useState("");
+  const [regActionLoading, setRegActionLoading] = useState(false);
 
-const [selectedMatchCategory, setSelectedMatchCategory] =
-useState("");
+  // -------------------------------------------------------------
+  // TOURNAMENT TAB STATE (COMBINED DRAW & MATCHES)
+  // -------------------------------------------------------------
+  const [selectedTournamentSport, setSelectedTournamentSport] = useState("");
+  const [selectedTournamentCategory, setSelectedTournamentCategory] = useState("");
+  const [currentDraw, setCurrentDraw] = useState(null);
+  const [drawLoading, setDrawLoading] = useState(false);
+  const [selectedRoundNo, setSelectedRoundNo] = useState(1);
 
-const [matchStatusFilter, setMatchStatusFilter] =
-useState("ALL");
+  // Manage Match Modal
+  const [managingMatch, setManagingMatch] = useState(null);
+  const [matchScoreA, setMatchScoreA] = useState("");
+  const [matchScoreB, setMatchScoreB] = useState("");
+  const [matchDetail, setMatchDetail] = useState("");
+  const [matchWinnerId, setMatchWinnerId] = useState("");
+  const [matchActionLoading, setMatchActionLoading] = useState(false);
 
-  // ======================================================
-  // SCORE MODAL
-  // ======================================================
+  // Reset Category Modal
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetPreview, setResetPreview] = useState(null);
+  const [preserveRegistrations, setPreserveRegistrations] = useState(true);
+  const [resetReason, setResetReason] = useState("");
+  const [resetLoading, setResetLoading] = useState(false);
 
-  const [selectedMatch, setSelectedMatch] = useState(null);
-  const [scoreA, setScoreA] = useState("");
-  const [scoreB, setScoreB] = useState("");
+  // -------------------------------------------------------------
+  // RESULTS & POINTS TAB STATE
+  // -------------------------------------------------------------
+  const [breakdownModalOpen, setBreakdownModalOpen] = useState(false);
+  const [selectedBreakdownDept, setSelectedBreakdownDept] = useState(null);
+  const [breakdownLoading, setBreakdownLoading] = useState(false);
+  const [athleticsSportId, setAthleticsSportId] = useState("");
+  const [athleticsCategoryId, setAthleticsCategoryId] = useState("");
+  const [athleticsGoldId, setAthleticsGoldId] = useState("");
+  const [athleticsSilverId, setAthleticsSilverId] = useState("");
+  const [athleticsBronzeId, setAthleticsBronzeId] = useState("");
+  const [athleticsSubmitting, setAthleticsSubmitting] = useState(false);
 
-  // ======================================================
-  // COMPLETE MATCH MODAL
-  // ======================================================
+  // -------------------------------------------------------------
+  // SETTINGS TAB STATE (AUDIT LOGS & MANUAL ADJUSTMENT)
+  // -------------------------------------------------------------
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditFilter, setAuditFilter] = useState("ALL");
+  const [adjustDeptId, setAdjustDeptId] = useState("");
+  const [adjustDelta, setAdjustDelta] = useState("");
+  const [adjustReason, setAdjustReason] = useState("");
+  const [adjustLoading, setAdjustLoading] = useState(false);
 
-  const [completeMatchData, setCompleteMatchData] =
-    useState(null);
-
-  const [winnerEntryId, setWinnerEntryId] = useState("");
-
-  // ======================================================
-  // REGISTRATION DEADLINE
-  // ======================================================
-
-  const [deadlineValues, setDeadlineValues] = useState({});
-
-  // ======================================================
-  // REGISTRATION FILTERS
-  // ======================================================
-
-  const [selectedRegistrationSport, setSelectedRegistrationSport] =
-    useState("");
-
-  const [selectedRegistrationCategory, setSelectedRegistrationCategory] =
-    useState("");
-
-  // ======================================================
-  // DRAW LOTS
-  // ======================================================
-
-  const [selectedDrawSport, setSelectedDrawSport] =
-    useState("");
-
-  // Winners / Results filters
-const [selectedWinnerSport, setSelectedWinnerSport] = useState("");
-const [selectedWinnerCategory, setSelectedWinnerCategory] = useState("");
-
-  const [selectedDrawCategory, setSelectedDrawCategory] =
-    useState("");
-
-  const [drawCategories, setDrawCategories] =
-    useState([]);
-
-  const [selectedDraw, setSelectedDraw] =
-    useState(null);
-
-  const [drawEntries, setDrawEntries] =
-    useState([]);
-
-  const [drawLoading, setDrawLoading] =
-    useState(false);
-// ======================================================
-// ATHLETICS DIRECT RESULTS
-// ======================================================
-
-const [athleticsResults, setAthleticsResults] = useState({
-  first: "",
-  second: "",
-  third: "",
-});
-
-const [savingAthleticsResults, setSavingAthleticsResults] =
-  useState(false);
-  // ======================================================
-  // REGISTRATION FILTER DATA
-  // ======================================================
-
-  const registrationSports = sports || [];
-
-  const selectedSportObject = registrationSports.find(
-    (sport) =>
-      String(sport.id) ===
-      String(selectedRegistrationSport)
-  );
-
-  const registrationCategories =
-    selectedRegistrationSport === ""
-      ? registrationSports.flatMap(
-          (sport) => sport.categories || []
-        )
-      : selectedSportObject?.categories || [];
-
-  const filteredRegistrations = entries.filter((entry) => {
-    const sportId = entry.category?.sport?.id;
-    const categoryId = entry.category?.id;
-
-    const sportMatches =
-      selectedRegistrationSport === "" ||
-      String(sportId) ===
-        String(selectedRegistrationSport);
-
-    const categoryMatches =
-      selectedRegistrationCategory === "" ||
-      String(categoryId) ===
-        String(selectedRegistrationCategory);
-
-    return sportMatches && categoryMatches;
-  });
-
-
-  // ======================================================
-// SELECTED DRAW CATEGORY
-// ======================================================
-
-const selectedDrawCategoryObject =
-  drawCategories.find(
-    (category) =>
-      String(category.id) ===
-      String(selectedDrawCategory)
-  );
-
-const selectedDrawSportObject =
-  sports.find(
-    (sport) =>
-      String(sport.id) ===
-      String(selectedDrawSport)
-  );
-
-const isAthletics =
-  selectedDrawSportObject?.name
-    ?.trim()
-    ?.toLowerCase() === "athletics";
-  // ======================================================
-  // DRAW REGISTRATION STATUS
-  // ======================================================
-
-  const drawRegistrationStatus =
-    selectedDrawCategoryObject
-      ? getRegistrationStatus(
-          selectedDrawCategoryObject
-        )
-      : "CLOSED";
-
-  // ======================================================
-  // AUTHENTICATION & SESSION MANAGEMENT
-  // ======================================================
-
-  const handleLogout = () => {
-    sessionStorage.removeItem("famt_admin_token");
-    setIsAuthenticated(false);
-    setError("");
-    setActiveTab("dashboard");
-  };
-
+  // =============================================================
+  // AUTHENTICATED FETCH WRAPPER
+  // =============================================================
   const adminFetch = async (url, options = {}) => {
     const token = sessionStorage.getItem("famt_admin_token");
     const headers = {
@@ -215,6 +115,9 @@ const isAthletics =
     return res;
   };
 
+  // =============================================================
+  // LOGIN & AUTHENTICATION HANDLERS
+  // =============================================================
   const handleLogin = async (e) => {
     e.preventDefault();
     if (!password.trim()) {
@@ -228,20 +131,18 @@ const isAthletics =
 
       const response = await fetch(`${API_URL}/admin/login`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: password.trim() }),
       });
 
       const data = await response.json();
-
       if (!response.ok || !data.success || !data.token) {
         throw new Error(data.message || "Invalid admin password");
       }
 
       sessionStorage.setItem("famt_admin_token", data.token);
       setIsAuthenticated(true);
+      setAdminRole(data.admin?.role || "admin");
       setPassword("");
     } catch (err) {
       setError(err.message || "Failed to log in");
@@ -250,6 +151,15 @@ const isAthletics =
     }
   };
 
+  const handleLogout = () => {
+    sessionStorage.removeItem("famt_admin_token");
+    setIsAuthenticated(false);
+    setActiveTab("dashboard");
+    setMessage("");
+    setError("");
+  };
+
+  // Check existing session
   useEffect(() => {
     const token = sessionStorage.getItem("famt_admin_token");
     if (!token) {
@@ -258,14 +168,13 @@ const isAthletics =
     }
 
     fetch(`${API_URL}/admin/verify`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.admin) {
           setIsAuthenticated(true);
+          setAdminRole(data.admin.role || "admin");
         } else {
           sessionStorage.removeItem("famt_admin_token");
           setIsAuthenticated(false);
@@ -277,104 +186,46 @@ const isAthletics =
       });
   }, []);
 
-  // ======================================================
-  // FETCH ADMIN DATA
-  // ======================================================
-
+  // =============================================================
+  // CORE DATA FETCHING
+  // =============================================================
   const fetchAdminData = async () => {
     setLoading(true);
-    setError("");
-
     try {
-      const [
-        sportsRes,
-        entriesRes,
-        matchesRes,
-        liveRes,
-        pointRes,
-        controlsRes,
-        resultsRes,
-      ] = await Promise.all([
-        adminFetch(`${API_URL}/sports`),
-        adminFetch(`${API_URL}/entries`),
-        adminFetch(`${API_URL}/matches`),
-        adminFetch(`${API_URL}/matches/live`),
-        adminFetch(`${API_URL}/point-table`),
-        adminFetch(`${API_URL}/registration-controls`),
-        adminFetch(`${API_URL}/results`),
-      ]);
+      const [sportsRes, entriesRes, matchesRes, liveRes, pointsRes, resultsRes, deptsRes] =
+        await Promise.all([
+          adminFetch(`${API_URL}/sports`),
+          adminFetch(`${API_URL}/entries`),
+          adminFetch(`${API_URL}/matches`),
+          adminFetch(`${API_URL}/matches/live`).catch(() => ({ ok: false })),
+          adminFetch(`${API_URL}/point-table`),
+          adminFetch(`${API_URL}/results`),
+          adminFetch(`${API_URL}/departments`).catch(() => ({ ok: false })),
+        ]);
 
-      const sportsResult =
-        await sportsRes.json();
+      const sportsJson = await sportsRes.json();
+      const entriesJson = await entriesRes.json();
+      const matchesJson = await matchesRes.json();
+      const pointsJson = await pointsRes.json();
+      const resultsJson = await resultsRes.json();
 
-      const entriesResult =
-        await entriesRes.json();
+      if (sportsJson.success) setSports(sportsJson.data || []);
+      if (entriesJson.success) setEntries(entriesJson.data || []);
+      if (matchesJson.success) setMatches(matchesJson.data || []);
+      if (pointsJson.success) setPointTable(pointsJson.data || []);
+      if (resultsJson.success) setResults(resultsJson.data || []);
 
-      const matchesResult =
-        await matchesRes.json();
-
-      const liveResult =
-        await liveRes.json();
-
-      const pointsResult =
-        await pointRes.json();
-
-      const registrationResult =
-        await controlsRes.json();
-
-      const resultsResult =
-        await resultsRes.json();
-
-      if (sportsResult.success) {
-        setSports(
-          sportsResult.data || []
-        );
+      if (liveRes.ok) {
+        const liveJson = await liveRes.json();
+        if (liveJson.success) setLiveMatches(liveJson.data || []);
       }
-
-      if (entriesResult.success) {
-        setEntries(
-          entriesResult.data || []
-        );
-      }
-
-      if (matchesResult.success) {
-        setMatches(
-          matchesResult.data || []
-        );
-      }
-
-      if (liveResult.success) {
-        setLiveMatches(
-          liveResult.data || []
-        );
-      }
-
-      if (pointsResult.success) {
-        setPointTable(
-          pointsResult.data || []
-        );
-      }
-
-      if (registrationResult.success) {
-        setRegistrationControls(
-          registrationResult.data || []
-        );
-      }
-
-      if (resultsResult.success) {
-        setResults(
-          resultsResult.data || []
-        );
+      if (deptsRes.ok) {
+        const deptsJson = await deptsRes.json();
+        if (deptsJson.success) setDepartments(deptsJson.data || []);
       }
     } catch (err) {
-      console.error(
-        "Admin data error:",
-        err
-      );
-
-      setError(
-        "Unable to connect to Sports backend. Make sure the backend is running."
-      );
+      console.error("Fetch data error:", err);
+      setError("Unable to connect to Sports backend. Ensure the backend is active.");
     } finally {
       setLoading(false);
     }
@@ -385,5920 +236,2451 @@ const isAthletics =
       fetchAdminData();
     }
   }, [isAuthenticated]);
-          const downloadRegistrationsPDF = () => {
-  if (!filteredRegistrations.length) {
-    setError("No registrations available to download.");
-    return;
-  }
 
-  setMessage("");
-  setError("");
-
-  const doc = new jsPDF({
-    orientation: "landscape",
-    unit: "mm",
-    format: "a4",
-  });
-
-  const sportName =
-    selectedSportObject?.name || "All Sports";
-
-  const categoryName =
-    selectedRegistrationCategory === ""
-      ? "All Categories"
-      : registrationCategories.find(
-          (category) =>
-            String(category.id) ===
-            String(selectedRegistrationCategory)
-        )?.name || "Selected Category";
-
-  doc.setFontSize(18);
-  doc.setFont("helvetica", "bold");
-  doc.text("FAMT ARENA", 14, 15);
-
-  doc.setFontSize(13);
-  doc.setFont("helvetica", "normal");
-  doc.text("SPORTS REGISTRATIONS", 14, 23);
-
-  doc.setFontSize(10);
-  doc.text(`Sport: ${sportName}`, 14, 32);
-  doc.text(`Category: ${categoryName}`, 14, 39);
-  doc.text(
-    `Generated: ${new Date().toLocaleString("en-IN")}`,
-    14,
-    46
-  );
-
-  const tableRows = filteredRegistrations.map(
-    (entry, index) => {
-      const category = entry.category;
-      const sport = category?.sport;
-
-      return [
-        index + 1,
-        entry.name ||
-          entry.playerName ||
-          entry.teamName ||
-          `Entry ${entry.id}`,
-        sport?.name || "-",
-        category?.name || "-",
-        entry.department?.name ||
-          entry.departmentName ||
-          "-",
-        entry.entryType || "-",
-        getMobileNumber(entry) || "-",
-        getEmail(entry) || "-",
-      ];
+  // Set default tournament & registration dropdowns when sports load
+  useEffect(() => {
+    if (sports.length > 0) {
+      if (!selectedRegSport) {
+        setSelectedRegSport(String(sports[0].id));
+      }
+      if (!selectedTournamentSport) {
+        setSelectedTournamentSport(String(sports[0].id));
+      }
     }
-  );
+  }, [sports]);
 
-  autoTable(doc, {
-    startY: 54,
-    head: [[
-      "#",
-      "Entry",
-      "Sport",
-      "Category",
-      "Department",
-      "Type",
-      "Mobile",
-      "Email",
-    ]],
-    body: tableRows,
-    theme: "grid",
-    styles: {
-      fontSize: 7,
-      cellPadding: 2,
-      valign: "middle",
-    },
-    headStyles: {
-      fontStyle: "bold",
-    },
-    margin: {
-      left: 10,
-      right: 10,
-    },
-    didDrawPage: (data) => {
-      doc.setFontSize(8);
-      doc.setFont("helvetica", "normal");
+  // Set default category when sport changes
+  useEffect(() => {
+    const s = sports.find((sp) => String(sp.id) === String(selectedRegSport));
+    if (s && s.categories && s.categories.length > 0) {
+      if (!selectedRegCategory || !s.categories.some((c) => String(c.id) === String(selectedRegCategory))) {
+        setSelectedRegCategory(String(s.categories[0].id));
+      }
+    } else {
+      setSelectedRegCategory("");
+    }
+  }, [selectedRegSport, sports]);
 
-      doc.text(
-        `FAMT Arena • Page ${data.pageNumber}`,
-        10,
-        doc.internal.pageSize.height - 8
-      );
-    },
-  });
+  useEffect(() => {
+    const s = sports.find((sp) => String(sp.id) === String(selectedTournamentSport));
+    if (s && s.categories && s.categories.length > 0) {
+      if (!selectedTournamentCategory || !s.categories.some((c) => String(c.id) === String(selectedTournamentCategory))) {
+        setSelectedTournamentCategory(String(s.categories[0].id));
+      }
+    } else {
+      setSelectedTournamentCategory("");
+    }
+  }, [selectedTournamentSport, sports]);
 
-  const safeSportName = sportName
-    .replace(/[^a-z0-9]/gi, "_")
-    .toLowerCase();
+  // =============================================================
+  // TOURNAMENT DRAW FETCHING
+  // =============================================================
+  const fetchCategoryDraw = async (categoryId) => {
+    if (!categoryId) {
+      setCurrentDraw(null);
+      return;
+    }
+    setDrawLoading(true);
+    try {
+      const res = await adminFetch(`${API_URL}/categories/${categoryId}/draw`);
+      const data = await res.json();
+      if (data.success) {
+        setCurrentDraw(data.data);
+        if (data.data?.rounds && data.data.rounds.length > 0) {
+          // Default to latest active or first round
+          setSelectedRoundNo(data.data.rounds[0].roundNo);
+        }
+      } else {
+        setCurrentDraw(null);
+      }
+    } catch (err) {
+      console.error("Fetch draw error:", err);
+      setCurrentDraw(null);
+    } finally {
+      setDrawLoading(false);
+    }
+  };
 
-  const safeCategoryName = categoryName
-    .replace(/[^a-z0-9]/gi, "_")
-    .toLowerCase();
+  useEffect(() => {
+    if (selectedTournamentCategory && activeTab === "tournament") {
+      fetchCategoryDraw(selectedTournamentCategory);
+    }
+  }, [selectedTournamentCategory, activeTab]);
 
-  doc.save(
-    `FAMT_Arena_Registrations_${safeSportName}_${safeCategoryName}_2026-27.pdf`
-  );
+  // Fetch audit logs when entering settings tab
+  const fetchAuditLogs = async () => {
+    setAuditLoading(true);
+    try {
+      const res = await adminFetch(`${API_URL}/admin/audit-logs?limit=50`);
+      const data = await res.json();
+      if (data.success) {
+        setAuditLogs(data.data || []);
+      }
+    } catch (err) {
+      console.error("Audit log error:", err);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
 
-  setMessage(
-    "Registration PDF downloaded successfully."
-  );
-};
-  // ======================================================
-  // GET MOBILE NUMBER
-  // ======================================================
+  useEffect(() => {
+    if (activeTab === "settings" && isAuthenticated) {
+      fetchAuditLogs();
+    }
+  }, [activeTab, isAuthenticated]);
+
+  // =============================================================
+  // COMPUTED ENTITIES & HELPERS
+  // =============================================================
+  const getEntryName = (entry, entryId, fallback = "BYE") => {
+    if (!entry) return entryId ? `Entry #${entryId}` : fallback;
+    return entry.name || entry.teamName || entry.playerName || entry.department?.name || `Entry #${entry.id}`;
+  };
+
+  const getEntryDept = (entry) => {
+    if (!entry) return "";
+    return entry.department?.name || entry.departmentName || "";
+  };
 
   const getMobileNumber = (entry) => {
-    return (
-      entry.mobileNo ||
-      entry.mobile ||
-      entry.phone ||
-      entry.phoneNumber ||
-      entry.contactNumber ||
-      entry.contactNo ||
-      entry.captain?.mobileNo ||
-      entry.captain?.mobile ||
-      entry.captain?.phone ||
-      entry.captain?.phoneNumber ||
-      "-"
-    );
+    return entry?.mobileNo || entry?.mobile || entry?.phone || entry?.captain?.mobileNo || "-";
   };
-
-  // ======================================================
-  // GET EMAIL
-  // ======================================================
 
   const getEmail = (entry) => {
-    return (
-      entry.email ||
-      entry.emailId ||
-      entry.captain?.email ||
-      entry.captain?.emailId ||
-      "-"
-    );
+    return entry?.email || entry?.emailId || entry?.captain?.email || "-";
   };
 
-// ======================================================
-// DOWNLOAD DRAW PDF
-// ======================================================
-
-const downloadDrawPDF = () => {
-  // Athletics does not use draws
-  if (isAthletics) {
-    setError(
-      "Athletics does not have a draw PDF."
-    );
-    return;
-  }
-
-  if (!selectedDraw) {
-    setError(
-      "No draw available."
-    );
-    return;
-  }
-
-  if (
-    !Array.isArray(selectedDraw.rounds) ||
-    selectedDraw.rounds.length === 0
-  ) {
-    setError(
-      "No draw rounds available."
-    );
-    return;
-  }
-
-  setMessage("");
-  setError("");
-
-  const pdf = new jsPDF({
-    orientation: "landscape",
-    unit: "mm",
-    format: "a4",
-  });
-
-  const sportName =
-    selectedDrawSportObject?.name ||
-    sports.find(
-      (sport) =>
-        String(sport.id) ===
-        String(selectedDrawSport)
-    )?.name ||
-    "Sport";
-
-  const categoryName =
-    selectedDrawCategoryObject?.name ||
-    "Category";
-
-  // ----------------------------------------------------
-  // HEADER
-  // ----------------------------------------------------
-
-  pdf.setFontSize(18);
-  pdf.setFont(
-    "helvetica",
-    "bold"
-  );
-
-  pdf.text(
-    "FAMT ARENA",
-    14,
-    15
-  );
-
-  pdf.setFontSize(13);
-  pdf.setFont(
-    "helvetica",
-    "normal"
-  );
-
-  pdf.text(
-    "SPORTS DRAW",
-    14,
-    23
-  );
-
-  pdf.setFontSize(10);
-
-  pdf.text(
-    `Sport: ${sportName}`,
-    14,
-    32
-  );
-
-  pdf.text(
-    `Category: ${categoryName}`,
-    14,
-    39
-  );
-
-  pdf.text(
-    `Draw: ${
-      selectedDraw.name ||
-      `${categoryName} Draw`
-    }`,
-    14,
-    46
-  );
-
-  pdf.text(
-    `Status: ${
-      selectedDraw.status ||
-      "GENERATED"
-    }`,
-    14,
-    53
-  );
-
-  pdf.text(
-    `Generated: ${new Date().toLocaleString(
-      "en-IN"
-    )}`,
-    14,
-    60
-  );
-
-  // ----------------------------------------------------
-  // ROUND-WISE DRAW
-  // ----------------------------------------------------
-
-  let currentY = 70;
-
-  selectedDraw.rounds.forEach(
-    (round) => {
-      const matches =
-        round.matches || [];
-
-      if (matches.length === 0) {
-        return;
+  const activeCategoryForReg = useMemo(() => {
+    for (const sp of sports) {
+      for (const cat of sp.categories || []) {
+        if (String(cat.id) === String(selectedRegCategory)) {
+          return cat;
+        }
       }
+    }
+    return null;
+  }, [sports, selectedRegCategory]);
+
+  const activeCategoryForTournament = useMemo(() => {
+    for (const sp of sports) {
+      for (const cat of sp.categories || []) {
+        if (String(cat.id) === String(selectedTournamentCategory)) {
+          return cat;
+        }
+      }
+    }
+    return null;
+  }, [sports, selectedTournamentCategory]);
+
+  const filteredRegistrations = useMemo(() => {
+    return entries.filter((entry) => {
+      const catId = entry.category?.id || entry.categoryId;
+      const spId = entry.category?.sport?.id || entry.sportId;
+
+      const matchesSport = !selectedRegSport || String(spId) === String(selectedRegSport);
+      const matchesCategory = !selectedRegCategory || String(catId) === String(selectedRegCategory);
+      const matchesSearch =
+        !regSearchTerm.trim() ||
+        (entry.name && entry.name.toLowerCase().includes(regSearchTerm.toLowerCase())) ||
+        (entry.department?.name && entry.department.name.toLowerCase().includes(regSearchTerm.toLowerCase())) ||
+        (entry.entryType && entry.entryType.toLowerCase().includes(regSearchTerm.toLowerCase()));
+
+      return matchesSport && matchesCategory && matchesSearch;
+    });
+  }, [entries, selectedRegSport, selectedRegCategory, regSearchTerm]);
+
+  // =============================================================
+  // 1. REGISTRATIONS CONTROLS (OPEN / CLOSE / EXPORT)
+  // =============================================================
+  const handleToggleRegistration = async (openState) => {
+    if (!selectedRegCategory) {
+      setError("Please select a category first.");
+      return;
+    }
+
+    const catName = activeCategoryForReg?.name || "this category";
+    const actionLabel = openState ? "OPEN" : "CLOSE";
+    const confirmPrompt = window.confirm(
+      `Are you sure you want to ${actionLabel} registrations for ${catName}?`
+    );
+    if (!confirmPrompt) return;
+
+    setRegActionLoading(true);
+    setMessage("");
+    setError("");
+
+    try {
+      const endpoint = openState
+        ? `${API_URL}/categories/${selectedRegCategory}/registration/open`
+        : `${API_URL}/categories/${selectedRegCategory}/registration/close`;
+
+      const res = await adminFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: `Registration ${openState ? "opened" : "closed"} via simplified Sports Admin`,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || `Failed to ${actionLabel.toLowerCase()} registration`);
+      }
+
+      setMessage(`Registration successfully ${openState ? "opened" : "closed"} for ${catName}!`);
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to update registration status");
+    } finally {
+      setRegActionLoading(false);
+    }
+  };
+
+  // Export Registrations PDF
+  const downloadRegistrationsPDF = () => {
+    if (!filteredRegistrations.length) {
+      setError("No registrations found for this filter.");
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const spName = sports.find((s) => String(s.id) === String(selectedRegSport))?.name || "Sport";
+    const catName = activeCategoryForReg?.name || "Category";
+
+    doc.setFontSize(18);
+    doc.setFont("helvetica", "bold");
+    doc.text("FAMT ARENA — SPORTS REGISTRATIONS", 14, 15);
+
+    doc.setFontSize(11);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Sport: ${spName} | Category: ${catName} | Total: ${filteredRegistrations.length}`, 14, 23);
+    doc.text(`Generated: ${new Date().toLocaleString("en-IN")}`, 14, 30);
+
+    const rows = filteredRegistrations.map((e, idx) => [
+      idx + 1,
+      e.name || e.playerName || e.teamName || `Entry #${e.id}`,
+      e.department?.name || e.departmentName || "-",
+      e.entryType || "INDIVIDUAL",
+      getMobileNumber(e),
+      getEmail(e),
+      e.status || "CONFIRMED",
+    ]);
+
+    autoTable(doc, {
+      startY: 36,
+      head: [["#", "Participant / Team", "Department", "Entry Type", "Mobile", "Email", "Status"]],
+      body: rows,
+      theme: "grid",
+      styles: { fontSize: 8, cellPadding: 2.5 },
+      headStyles: { fillColor: [230, 57, 70], textColor: [255, 255, 255], fontStyle: "bold" },
+    });
+
+    doc.save(`FAMT_Arena_Registrations_${spName}_${catName}.pdf`);
+    setMessage("Registrations PDF downloaded successfully.");
+  };
+
+  // Export Registrations CSV
+  const downloadRegistrationsCSV = () => {
+    if (!filteredRegistrations.length) {
+      setError("No registrations found to export.");
+      return;
+    }
+
+    const headers = ["Index,Participant Name,Department,Entry Type,Mobile,Email,Status,Registration Date"];
+    const rows = filteredRegistrations.map((e, idx) => {
+      const name = `"${(e.name || e.teamName || `Entry #${e.id}`).replace(/"/g, '""')}"`;
+      const dept = `"${(e.department?.name || e.departmentName || "").replace(/"/g, '""')}"`;
+      const type = `"${(e.entryType || "").replace(/"/g, '""')}"`;
+      const mob = `"${getMobileNumber(e)}"`;
+      const em = `"${getEmail(e)}"`;
+      const st = `"${e.status || "CONFIRMED"}"`;
+      const date = `"${new Date(e.createdAt || Date.now()).toLocaleDateString()}"`;
+      return [idx + 1, name, dept, type, mob, em, st, date].join(",");
+    });
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `FAMT_Registrations_${selectedRegSport}_${selectedRegCategory}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setMessage("Registrations CSV exported successfully.");
+  };
+
+  // =============================================================
+  // 2. TOURNAMENT WORKFLOW (DRAWS, MATCHES, ROUND ADVANCEMENT)
+  // =============================================================
+  const handleGenerateDraw = async () => {
+    if (!currentDraw?.id) {
+      setError("No active draw entity found for this category.");
+      return;
+    }
+
+    const catName = activeCategoryForTournament?.name || "this category";
+    const confirmGen = window.confirm(
+      `Generate automatic knockout draw for ${catName}? This will pair all registered participants into Round 1.`
+    );
+    if (!confirmGen) return;
+
+    setDrawLoading(true);
+    setMessage("");
+    setError("");
+
+    try {
+      const res = await adminFetch(`${API_URL}/draws/${currentDraw.id}/generate`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to generate draw");
+      }
+
+      setMessage(`Knockout draw generated successfully for ${catName}!`);
+      await fetchCategoryDraw(selectedTournamentCategory);
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to generate draw");
+    } finally {
+      setDrawLoading(false);
+    }
+  };
+
+  // Export Draw PDF
+  const downloadDrawPDF = () => {
+    if (!currentDraw || !currentDraw.rounds || currentDraw.rounds.length === 0) {
+      setError("No draw rounds available to download.");
+      return;
+    }
+
+    const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const spName = sports.find((s) => String(s.id) === String(selectedTournamentSport))?.name || "Sport";
+    const catName = activeCategoryForTournament?.name || "Category";
+
+    pdf.setFontSize(18);
+    pdf.setFont("helvetica", "bold");
+    pdf.text("FAMT ARENA — TOURNAMENT DRAW", 14, 15);
+
+    pdf.setFontSize(11);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(`Sport: ${spName} | Category: ${catName} | Status: ${currentDraw.status || "ACTIVE"}`, 14, 23);
+    pdf.text(`Generated: ${new Date().toLocaleString("en-IN")}`, 14, 30);
+
+    let currentY = 36;
+    currentDraw.rounds.forEach((round) => {
+      const roundMatches = round.matches || [];
+      if (roundMatches.length === 0) return;
 
       if (currentY > 170) {
         pdf.addPage();
         currentY = 20;
       }
 
-      pdf.setFontSize(13);
-      pdf.setFont(
-        "helvetica",
-        "bold"
-      );
+      pdf.setFontSize(12);
+      pdf.setFont("helvetica", "bold");
+      pdf.text(round.name || `Round ${round.roundNo}`, 14, currentY);
+      currentY += 4;
 
-      pdf.text(
-        round.name ||
-          `Round ${round.roundNo}`,
-        14,
-        currentY
-      );
-
-      currentY += 5;
-
-      const tableRows =
-        matches.map(
-          (match, index) => {
-            const entryA =
-              getEntryName(
-                match.entryA,
-                match.entryAId,
-                "BYE"
-              );
-
-            const entryB =
-              getEntryName(
-                match.entryB,
-                match.entryBId,
-                "BYE"
-              );
-
-            return [
-              index + 1,
-              `Match #${match.id}`,
-              entryA,
-              "VS",
-              entryB,
-              match.status ||
-                "UPCOMING",
-            ];
-          }
-        );
+      const rows = roundMatches.map((m, idx) => [
+        idx + 1,
+        `Match #${m.id}`,
+        `${getEntryName(m.entryA, m.entryAId)} (${getEntryDept(m.entryA)})`,
+        "VS",
+        `${getEntryName(m.entryB, m.entryBId)} (${getEntryDept(m.entryB)})`,
+        m.score ? `${m.score.scoreA ?? "-"} - ${m.score.scoreB ?? "-"}` : "-",
+        m.status || "UPCOMING",
+      ]);
 
       autoTable(pdf, {
         startY: currentY,
-
-        head: [
-          [
-            "#",
-            "Match",
-            "Entry A",
-            "",
-            "Entry B",
-            "Status",
-          ],
-        ],
-
-        body: tableRows,
-
+        head: [["#", "Match", "Participant A", "", "Participant B", "Score", "Status"]],
+        body: rows,
         theme: "grid",
-
-        styles: {
-          fontSize: 8,
-          cellPadding: 3,
-          valign: "middle",
-        },
-
-        headStyles: {
-          fontStyle: "bold",
-        },
-
-        columnStyles: {
-          0: {
-            cellWidth: 10,
-          },
-
-          1: {
-            cellWidth: 22,
-          },
-
-          2: {
-            cellWidth: 75,
-          },
-
-          3: {
-            cellWidth: 12,
-            halign: "center",
-          },
-
-          4: {
-            cellWidth: 75,
-          },
-
-          5: {
-            cellWidth: 25,
-          },
-        },
-
-        margin: {
-          left: 14,
-          right: 14,
-        },
-
-        didDrawPage: (data) => {
-          const pageCount =
-            pdf.internal.getNumberOfPages();
-
-          pdf.setFontSize(8);
-          pdf.setFont(
-            "helvetica",
-            "normal"
-          );
-
-          pdf.text(
-            `FAMT Arena • Page ${data.pageNumber} of ${pageCount}`,
-            14,
-            pdf.internal.pageSize.height - 8
-          );
-        },
+        styles: { fontSize: 8, cellPadding: 2 },
+        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255] },
       });
 
-      currentY =
-        pdf.lastAutoTable?.finalY ||
-        currentY + 20;
+      currentY = pdf.lastAutoTable.finalY + 12;
+    });
 
-      currentY += 12;
+    pdf.save(`FAMT_Arena_Draw_${spName}_${catName}.pdf`);
+    setMessage("Tournament draw PDF downloaded successfully.");
+  };
+
+  // Export Draw CSV
+  const downloadDrawCSV = () => {
+    if (!currentDraw?.rounds?.length) {
+      setError("No draw matches available to export.");
+      return;
     }
-  );
 
-  // ----------------------------------------------------
-  // FILE NAME
-  // ----------------------------------------------------
+    const headers = ["Round,Match ID,Participant A,Dept A,Participant B,Dept B,Score,Status,Winner"];
+    const rows = [];
 
-  const safeSportName =
-    sportName
-      .replace(
-        /[^a-z0-9]/gi,
-        "_"
-      )
-      .toLowerCase();
+    currentDraw.rounds.forEach((round) => {
+      (round.matches || []).forEach((m) => {
+        const rName = `"${round.name || `Round ${round.roundNo}`}"`;
+        const mId = m.id;
+        const nameA = `"${getEntryName(m.entryA, m.entryAId).replace(/"/g, '""')}"`;
+        const deptA = `"${getEntryDept(m.entryA).replace(/"/g, '""')}"`;
+        const nameB = `"${getEntryName(m.entryB, m.entryBId).replace(/"/g, '""')}"`;
+        const deptB = `"${getEntryDept(m.entryB).replace(/"/g, '""')}"`;
+        const sc = m.score ? `"${m.score.scoreA ?? 0} - ${m.score.scoreB ?? 0}"` : `"-"`;
+        const st = `"${m.status || "UPCOMING"}"`;
+        const win = m.winner ? `"${getEntryName(m.winner, m.winnerId).replace(/"/g, '""')}"` : `"-"`;
+        rows.push([rName, mId, nameA, deptA, nameB, deptB, sc, st, win].join(","));
+      });
+    });
 
-  const safeCategoryName =
-    categoryName
-      .replace(
-        /[^a-z0-9]/gi,
-        "_"
-      )
-      .toLowerCase();
+    const csvContent = "data:text/csv;charset=utf-8," + [headers, ...rows].join("\n");
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent));
+    link.setAttribute("download", `FAMT_Draw_${selectedTournamentSport}_${selectedTournamentCategory}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setMessage("Tournament draw CSV exported successfully.");
+  };
 
-  const fileName =
-    `FAMT_Arena_Draw_${safeSportName}_${safeCategoryName}_2026-27.pdf`;
-
-  pdf.save(fileName);
-
-  setMessage(
-    "Draw PDF downloaded successfully."
-  );
-};
-  // ======================================================
-  // OPEN REGISTRATION
-  // ======================================================
-
-  const openRegistration = async (categoryId) => {
+  // Open Manage Match Modal
+  const handleOpenManageModal = (match) => {
+    setManagingMatch(match);
+    setMatchScoreA(match.score?.scoreA !== undefined ? String(match.score.scoreA) : "");
+    setMatchScoreB(match.score?.scoreB !== undefined ? String(match.score.scoreB) : "");
+    setMatchDetail(match.score?.detail || "");
+    setMatchWinnerId(match.winnerId ? String(match.winnerId) : "");
     setMessage("");
+    setError("");
+  };
+
+  // Save Score Only
+  const handleSaveScoreOnly = async () => {
+    if (!managingMatch) return;
+    setMatchActionLoading(true);
     setError("");
 
     try {
-      const deadline =
-        deadlineValues[categoryId];
-
-      const body = {};
-
-      if (deadline) {
-        body.registrationEnds =
-          new Date(deadline).toISOString();
-      }
-
-      const response = await adminFetch(
-        `${API_URL}/categories/${categoryId}/registration/open`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(body),
-        }
-      );
-
-      const result =
-        await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-            "Failed to open registration"
-        );
-      }
-
-      setMessage(
-        "Registration opened successfully."
-      );
-
-      await fetchAdminData();
-    } catch (err) {
-      console.error(err);
-      setError(err.message);
-    }
-  };
-
-  // ======================================================
-  // CLOSE REGISTRATION
-  // ======================================================
-
-  const closeRegistration = async (
-    categoryId
-  ) => {
-    setMessage("");
-    setError("");
-
-    try {
-      const response = await adminFetch(
-        `${API_URL}/categories/${categoryId}/registration/close`,
-        {
-          method: "POST",
-        }
-      );
-
-      const result =
-        await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-            "Failed to close registration"
-        );
-      }
-
-      setMessage(
-        "Registration closed successfully."
-      );
-
-      await fetchAdminData();
-    } catch (err) {
-      console.error(err);
-      setError(err.message);
-    }
-  };
-
-  // ======================================================
-// START MATCH
-// ======================================================
-
-const startMatch = async (matchId) => {
-  setMessage("");
-  setError("");
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/matches/${matchId}/start`,
-      {
+      const res = await adminFetch(`${API_URL}/matches/${managingMatch.id}/score`, {
         method: "POST",
-      }
-    );
-
-    const result =
-      await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.message ||
-          "Failed to start match"
-      );
-    }
-
-    setMessage(
-      "Match started successfully."
-    );
-
-    await fetchAdminData();
-  } catch (err) {
-    console.error(err);
-    setError(err.message);
-  }
-};
-
-// ======================================================
-// SCHEDULE MATCH
-// ======================================================
-
-const scheduleMatch = async (
-  matchId,
-  scheduledAt,
-  venue
-) => {
-  setMessage("");
-  setError("");
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/matches/${matchId}`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scheduledAt:
-            scheduledAt || null,
-          venue:
-            venue || null,
+          scoreA: matchScoreA !== "" ? Number(matchScoreA) : 0,
+          scoreB: matchScoreB !== "" ? Number(matchScoreB) : 0,
+          detail: matchDetail || "Score updated",
+          winnerEntryId: matchWinnerId ? Number(matchWinnerId) : null,
         }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to update score");
       }
-    );
 
-    const result =
-      await response.json();
+      setMessage(`Score saved for Match #${managingMatch.id}`);
+      setManagingMatch(null);
+      await fetchCategoryDraw(selectedTournamentCategory);
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to save match score");
+    } finally {
+      setMatchActionLoading(false);
+    }
+  };
 
-    if (
-      !response.ok ||
-      !result.success
-    ) {
-      throw new Error(
-        result.message ||
-          "Failed to schedule match"
-      );
+  // Finalize Match & Declare Winner
+  const handleFinalizeMatch = async () => {
+    if (!managingMatch) return;
+    if (!matchWinnerId) {
+      setError("Please select the winning participant to finalize the match.");
+      return;
     }
 
-    setMessage(
-      "Match schedule updated successfully."
-    );
+    setMatchActionLoading(true);
+    setError("");
 
-    await fetchAdminData();
-  } catch (err) {
-    console.error(
-      "Schedule match error:",
-      err
-    );
-
-    setError(
-      err.message ||
-        "Failed to schedule match"
-    );
-
-    throw err;
-  }
-};
-
-// ======================================================
-// UPDATE SCORE
-// ======================================================
-
-const updateScore = async () => {
-  if (!selectedMatch) return;
-
-  if (scoreA === "" || scoreB === "") {
-    setError("Enter both scores.");
-    return;
-  }
-
-  setMessage("");
-  setError("");
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/matches/${selectedMatch.id}/score`,
-      {
+    try {
+      const res = await adminFetch(`${API_URL}/matches/${managingMatch.id}/complete`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scoreA: Number(scoreA),
-          scoreB: Number(scoreB),
+          winnerEntryId: Number(matchWinnerId),
+          scoreA: matchScoreA !== "" ? Number(matchScoreA) : 0,
+          scoreB: matchScoreB !== "" ? Number(matchScoreB) : 0,
+          detail: matchDetail || "Finalized via Tournament management",
         }),
-      }
-    );
+      });
 
-    const result =
-      await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(
-        result.message ||
-          "Failed to update score"
-      );
-    }
-
-    setMessage(
-      "Score updated successfully."
-    );
-
-    setSelectedMatch(null);
-    setScoreA("");
-    setScoreB("");
-
-    await fetchAdminData();
-  } catch (err) {
-    console.error(err);
-    setError(err.message);
-  }
-};
-  // ======================================================
-  // OPEN COMPLETE MATCH MODAL
-  // ======================================================
-
-  const openCompleteMatch = (match) => {
-    setMessage("");
-    setError("");
-
-    setCompleteMatchData(match);
-
-    if (!match.entryBId) {
-      setWinnerEntryId(
-        String(match.entryAId)
-      );
-    } else if (!match.entryAId) {
-      setWinnerEntryId(
-        String(match.entryBId)
-      );
-    } else {
-      setWinnerEntryId("");
-    }
-  };
-
-  // ======================================================
-  // COMPLETE MATCH
-  // ======================================================
-
-  const completeMatch = async () => {
-    if (!completeMatchData) return;
-
-    if (!winnerEntryId) {
-      setError(
-        "Please select the winner."
-      );
-      return;
-    }
-
-    setMessage("");
-    setError("");
-
-    try {
-      const response = await adminFetch(
-        `${API_URL}/matches/${completeMatchData.id}/complete`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            winnerEntryId:
-              Number(winnerEntryId),
-          }),
-        }
-      );
-
-      const result =
-        await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.message ||
-            "Failed to complete match"
-        );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to finalize match");
       }
 
-      setMessage(
-        "Match completed successfully."
-      );
-
-      setCompleteMatchData(null);
-      setWinnerEntryId("");
-
+      setMessage(`Match #${managingMatch.id} finalized! Winner advanced automatically.`);
+      setManagingMatch(null);
+      await fetchCategoryDraw(selectedTournamentCategory);
       await fetchAdminData();
     } catch (err) {
-      console.error(err);
-      setError(err.message);
-    }
-  };
-
-  // ======================================================
-  // DRAW - LOAD CATEGORIES
-  // ======================================================
-
-  const loadDrawCategories = (sportId) => {
-    setSelectedDrawSport(sportId);
-    setSelectedDrawCategory("");
-    setSelectedDraw(null);
-    setDrawEntries([]);
-
-    if (!sportId) {
-      setDrawCategories([]);
-      return;
-    }
-
-    const sport = sports.find(
-      (item) =>
-        String(item.id) ===
-        String(sportId)
-    );
-
-    setDrawCategories(
-      sport?.categories || []
-    );
-  };
-
-  // ======================================================
-  // DRAW - LOAD CATEGORY
-  // ======================================================
-
-  const loadDrawCategory = async (categoryId) => {
-    setSelectedDrawCategory(categoryId);
-    setSelectedDraw(null);
-    setDrawEntries([]);
-    setMessage("");
-    setError("");
-
-    if (!categoryId) {
-      return;
-    }
-
-    const categoryEntries =
-      entries.filter(
-        (entry) =>
-          String(entry.category?.id) ===
-          String(categoryId)
-      );
-
-    setDrawEntries(categoryEntries);
-
-    // ----------------------------------------------------
-    // Load latest existing draw for this category
-    // ----------------------------------------------------
-
-    try {
-      setDrawLoading(true);
-
-      const response = await adminFetch(
-        `${API_URL}/categories/${categoryId}/draw`
-      );
-
-      const result =
-        await response.json();
-
-      if (
-        response.ok &&
-        result.success &&
-        result.data
-      ) {
-        setSelectedDraw(result.data);
-      }
-    } catch (err) {
-      console.error(
-        "Load draw error:",
-        err
-      );
+      setError(err.message || "Failed to finalize match");
     } finally {
-      setDrawLoading(false);
+      setMatchActionLoading(false);
     }
   };
 
-  // ======================================================
-  // LOAD EXISTING ATHLETICS RESULT
-  // ======================================================
-
-  const loadAthleticsResult = async (categoryId) => {
-    if (!categoryId) {
-      setAthleticsResults({
-        first: "",
-        second: "",
-        third: "",
-      });
-      return;
-    }
-
-    try {
-      const response = await adminFetch(
-        `${API_URL}/results?categoryId=${categoryId}&year=2026-27`
-      );
-
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(
-          data.message || "Failed to load Athletics results"
-        );
-      }
-
-      const categoryResults = data.data || [];
-
-      const first = categoryResults.find(
-        (result) => Number(result.position) === 1
-      );
-
-      const second = categoryResults.find(
-        (result) => Number(result.position) === 2
-      );
-
-      const third = categoryResults.find(
-        (result) => Number(result.position) === 3
-      );
-
-      setAthleticsResults({
-        first: first ? String(first.entryId) : "",
-        second: second ? String(second.entryId) : "",
-        third: third ? String(third.entryId) : "",
-      });
-    } catch (error) {
-      console.error(
-        "Load Athletics result error:",
-        error
-      );
-
-      setError(
-        error.message ||
-          "Failed to load Athletics results."
-      );
-    }
-  };
-
-  // ======================================================
-  // LOAD ATHLETICS RESULT WHEN CATEGORY CHANGES
-  // ======================================================
-
-  useEffect(() => {
-    if (
-      isAthletics &&
-      selectedDrawCategory
-    ) {
-      loadAthleticsResult(
-        selectedDrawCategory
-      );
-    } else {
-      setAthleticsResults({
-        first: "",
-        second: "",
-        third: "",
-      });
-    }
-  }, [
-    isAthletics,
-    selectedDrawCategory,
-  ]);
-
-  // ======================================================
-  // CREATE DRAW
-  // ======================================================
-
-  const createDraw = async () => {
-    if (!selectedDrawCategory) {
-      setError(
-        "Please select a category."
-      );
-      return;
-    }
-
-    if (
-      drawRegistrationStatus !==
-      "CLOSED"
-    ) {
-      setError(
-        "Registration must be closed before creating the draw."
-      );
-      return;
-    }
-
-    if (drawEntries.length < 2) {
-      setError(
-        "At least 2 registrations are required to create a draw."
-      );
-      return;
-    }
-
+  // Manual Round Advance (if needed)
+  const handleAdvanceRound = async () => {
+    if (!selectedTournamentCategory) return;
+    setDrawLoading(true);
     setMessage("");
     setError("");
-    setDrawLoading(true);
 
     try {
-      const categoryName =
-        selectedDrawCategoryObject?.name ||
-        "Sports Draw";
+      const res = await adminFetch(`${API_URL}/categories/${selectedTournamentCategory}/advance-round`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Manual round advancement trigger" }),
+      });
 
-      const response = await adminFetch(
-        `${API_URL}/draws`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type":
-              "application/json",
-          },
-          body: JSON.stringify({
-            categoryId:
-              Number(selectedDrawCategory),
-            name: `${categoryName} Draw`,
-            format: "KNOCKOUT",
-          }),
-        }
-      );
-
-      const result =
-        await response.json();
-
-      if (
-        !response.ok ||
-        !result.success
-      ) {
-        throw new Error(
-          result.message ||
-            "Failed to create draw"
-        );
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to advance round");
       }
 
-      setSelectedDraw(
-        result.data
-      );
-
-      setMessage(
-        "Draw created successfully. You can now generate the lots."
-      );
-    } catch (err) {
-      console.error(
-        "Create draw error:",
-        err
-      );
-
-      setError(
-        err.message
-      );
-    } finally {
-      setDrawLoading(false);
-    }
-  };
-
-  // ======================================================
-  // GENERATE DRAW
-  // ======================================================
-
-  const generateDraw = async () => {
-    if (!selectedDraw?.id) {
-      setError(
-        "Create a draw first."
-      );
-      return;
-    }
-
-    if (
-      drawRegistrationStatus !==
-      "CLOSED"
-    ) {
-      setError(
-        "Registration must be closed before generating the draw."
-      );
-      return;
-    }
-
-    setMessage("");
-    setError("");
-    setDrawLoading(true);
-
-    try {
-      const response = await adminFetch(
-        `${API_URL}/draws/${selectedDraw.id}/generate`,
-        {
-          method: "POST",
-        }
-      );
-
-      const result =
-        await response.json();
-
-      if (
-        !response.ok ||
-        !result.success
-      ) {
-        throw new Error(
-          result.message ||
-            "Failed to generate draw"
-        );
-      }
-
-      setSelectedDraw(
-        result.data
-      );
-
-      setMessage(
-        "Draw generated successfully."
-      );
-
+      setMessage(data.message || "Round advanced successfully!");
+      await fetchCategoryDraw(selectedTournamentCategory);
       await fetchAdminData();
     } catch (err) {
-      console.error(
-        "Generate draw error:",
-        err
-      );
-
-      setError(
-        err.message
-      );
+      setError(err.message || "Failed to advance round");
     } finally {
       setDrawLoading(false);
     }
   };
 
-  // ======================================================
-// LOCK DRAW
-// ======================================================
+  // =============================================================
+  // 3. RESET CATEGORY (PREVIEW & EXECUTION)
+  // =============================================================
+  const handleOpenResetModal = async () => {
+    if (!selectedTournamentCategory) return;
+    setResetLoading(true);
+    setError("");
 
-const lockDraw = async () => {
-  // Athletics does not use draws
-  if (isAthletics) {
-    setError(
-      "Athletics does not use draws or matches."
-    );
-    return;
-  }
-
-  if (!selectedDraw?.id) {
-    setError(
-      "No draw selected."
-    );
-    return;
-  }
-
-  if (
-    selectedDraw.status !==
-    "GENERATED"
-  ) {
-    setError(
-      "Only a generated draw can be locked."
-    );
-    return;
-  }
-
-  const confirmed =
-    window.confirm(
-      "Lock this draw? Once locked, the bracket should not be changed."
-    );
-
-  if (!confirmed) {
-    return;
-  }
-
-  setMessage("");
-  setError("");
-  setDrawLoading(true);
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/draws/${selectedDraw.id}/lock`,
-      {
-        method: "POST",
+    try {
+      const res = await adminFetch(`${API_URL}/categories/${selectedTournamentCategory}/reset-preview`);
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to fetch reset impact preview");
       }
+
+      setResetPreview(data.impact);
+      setPreserveRegistrations(true);
+      setResetReason("");
+      setResetModalOpen(true);
+    } catch (err) {
+      setError(err.message || "Failed to load reset preview");
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const handleExecuteReset = async () => {
+    if (!selectedTournamentCategory) return;
+    setResetLoading(true);
+    setMessage("");
+    setError("");
+
+    try {
+      const res = await adminFetch(`${API_URL}/categories/${selectedTournamentCategory}/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          preserveRegistrations,
+          reason: resetReason || "Category reset by administrator",
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to reset category");
+      }
+
+      setMessage(data.message || "Category tournament data reset successfully.");
+      setResetModalOpen(false);
+      await fetchCategoryDraw(selectedTournamentCategory);
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to reset category");
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  // =============================================================
+  // 4. RESULTS & POINTS (STANDINGS, BREAKDOWN, ATHLETICS)
+  // =============================================================
+  const handleOpenBreakdown = async (dept) => {
+    setSelectedBreakdownDept(dept);
+    setBreakdownLoading(true);
+    setBreakdownModalOpen(true);
+
+    try {
+      const res = await adminFetch(`${API_URL}/point-table/breakdown`);
+      const data = await res.json();
+      if (data.success && data.breakdowns) {
+        const found = data.breakdowns.find((b) => b.departmentId === dept.departmentId);
+        if (found) {
+          setSelectedBreakdownDept({
+            ...dept,
+            items: found.items || [],
+            manualAdjustments: found.manualAdjustments || [],
+          });
+        }
+      }
+    } catch (err) {
+      console.error("Fetch breakdown error:", err);
+    } finally {
+      setBreakdownLoading(false);
+    }
+  };
+
+  const handleRecalculatePoints = async () => {
+    const confirmRecalc = window.confirm(
+      "Recalculate overall department points from all saved competition results and adjustments?"
     );
+    if (!confirmRecalc) return;
 
-    const result =
-      await response.json();
+    setLoading(true);
+    setMessage("");
+    setError("");
 
-    if (
-      !response.ok ||
-      !result.success
-    ) {
-      throw new Error(
-        result.message ||
-          "Failed to lock draw"
-      );
+    try {
+      const res = await adminFetch(`${API_URL}/point-table/recalculate`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to recalculate points");
+      }
+
+      setMessage("Department standings and points recalculated successfully!");
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to recalculate points");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Submit Athletics / Direct Podium
+  const handleSubmitAthleticsPodium = async (e) => {
+    e.preventDefault();
+    if (!athleticsCategoryId || !athleticsGoldId || !athleticsSilverId || !athleticsBronzeId) {
+      setError("Please select the category and all three podium winners (Gold, Silver, Bronze).");
+      return;
     }
 
-    setSelectedDraw(
-      result.data
-    );
-
-    setMessage(
-      "Draw locked successfully."
-    );
-
-    await fetchAdminData();
-  } catch (err) {
-    console.error(
-      "Lock draw error:",
-      err
-    );
-
-    setError(
-      err.message
-    );
-  } finally {
-    setDrawLoading(false);
-  }
-};
-
-
-// ======================================================
-// RESET / REGENERATE DRAW
-// ======================================================
-
-const resetDraw = async () => {
-  // Athletics does not use draws
-  if (isAthletics) {
-    setError(
-      "Athletics does not use draws or matches."
-    );
-    return;
-  }
-
-  if (!selectedDraw?.id) {
-    setError(
-      "No draw selected."
-    );
-    return;
-  }
-
-  const confirmed =
-    window.confirm(
-      "RESET this draw?\n\n" +
-      "The generated bracket, rounds and matches will be deleted.\n" +
-      "Registrations will NOT be deleted.\n\n" +
-      "You can generate the draw again."
-    );
-
-  if (!confirmed) {
-    return;
-  }
-
-  setMessage("");
-  setError("");
-  setDrawLoading(true);
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/draws/${selectedDraw.id}/reset`,
-      {
-        method: "POST",
-      }
-    );
-
-    const result =
-      await response.json();
-
-    if (
-      !response.ok ||
-      !result.success
-    ) {
-      throw new Error(
-        result.message ||
-          "Failed to reset draw"
-      );
+    if (new Set([athleticsGoldId, athleticsSilverId, athleticsBronzeId]).size !== 3) {
+      setError("The same participant cannot win multiple podium positions.");
+      return;
     }
 
-    setSelectedDraw(
-      result.data
+    setAthleticsSubmitting(true);
+    setMessage("");
+    setError("");
+
+    try {
+      const res = await adminFetch(`${API_URL}/results/athletics`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          categoryId: Number(athleticsCategoryId),
+          firstEntryId: Number(athleticsGoldId),
+          secondEntryId: Number(athleticsSilverId),
+          thirdEntryId: Number(athleticsBronzeId),
+          year: "2026-27",
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to submit podium results");
+      }
+
+      setMessage("Podium results declared and department points awarded!");
+      setAthleticsGoldId("");
+      setAthleticsSilverId("");
+      setAthleticsBronzeId("");
+      await fetchAdminData();
+    } catch (err) {
+      setError(err.message || "Failed to record podium results");
+    } finally {
+      setAthleticsSubmitting(false);
+    }
+  };
+
+  // =============================================================
+  // 5. SETTINGS (MANUAL POINT ADJUSTMENT & AUDIT LOGS)
+  // =============================================================
+  const handleApplyPointAdjustment = async (e) => {
+    e.preventDefault();
+    if (!adjustDeptId || !adjustDelta || !adjustReason.trim()) {
+      setError("Department, points delta, and a mandatory recorded reason are required.");
+      return;
+    }
+
+    setAdjustLoading(true);
+    setMessage("");
+    setError("");
+
+    try {
+      const res = await adminFetch(`${API_URL}/point-table/adjust`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          departmentId: Number(adjustDeptId),
+          deltaPoints: Number(adjustDelta),
+          reason: adjustReason.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || "Failed to apply point adjustment");
+      }
+
+      setMessage("Manual point adjustment recorded and ledger updated!");
+      setAdjustDelta("");
+      setAdjustReason("");
+      await fetchAdminData();
+      await fetchAuditLogs();
+    } catch (err) {
+      setError(err.message || "Failed to record adjustment");
+    } finally {
+      setAdjustLoading(false);
+    }
+  };
+
+  // =============================================================
+  // COMPUTED TOURNAMENT PROGRESS
+  // =============================================================
+  const currentCategoryEntriesCount = useMemo(() => {
+    if (!selectedTournamentCategory) return 0;
+    return entries.filter(
+      (e) => String(e.category?.id || e.categoryId) === String(selectedTournamentCategory)
+    ).length;
+  }, [entries, selectedTournamentCategory]);
+
+  const allDrawMatches = useMemo(() => {
+    if (!currentDraw?.rounds) return [];
+    return currentDraw.rounds.flatMap((r) => r.matches || []);
+  }, [currentDraw]);
+
+  const completedDrawMatches = useMemo(() => {
+    return allDrawMatches.filter((m) => m.status === "COMPLETED");
+  }, [allDrawMatches]);
+
+  const activeRound = useMemo(() => {
+    if (!currentDraw?.rounds) return null;
+    return (
+      currentDraw.rounds.find((r) => r.roundNo === selectedRoundNo) ||
+      currentDraw.rounds[0] ||
+      null
     );
+  }, [currentDraw, selectedRoundNo]);
 
-    setMessage(
-      "Draw reset successfully. Registrations are preserved. You can generate a new draw."
-    );
+  // Is Athletics Sport selected?
+  const isSelectedSportAthletics = useMemo(() => {
+    const sp = sports.find((s) => String(s.id) === String(selectedTournamentSport));
+    return sp?.name?.trim().toLowerCase() === "athletics";
+  }, [sports, selectedTournamentSport]);
 
-    await fetchAdminData();
-  } catch (err) {
-    console.error(
-      "Reset draw error:",
-      err
-    );
-
-    setError(
-      err.message
-    );
-  } finally {
-    setDrawLoading(false);
-  }
-};
-
-
-
-  // ======================================================
-  // LOGIN SCREEN
-  // ======================================================
-
+  // =============================================================
+  // LOGIN SCREEN RENDER
+  // =============================================================
   if (!isAuthenticated) {
     return (
-      <div
-        style={{
-          minHeight: "100vh",
-          background: "#080b14",
-          color: "#fff",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "20px",
-        }}
-      >
-        <form
-          onSubmit={handleLogin}
-          style={{
-            width: "100%",
-            maxWidth: "420px",
-            background: "#111827",
-            padding: "35px",
-            border: "1px solid #263044",
-          }}
-        >
-          <div
-            style={{
-              fontSize: "12px",
-              letterSpacing: "3px",
-              color: "#facc15",
-              fontWeight: "800",
-              marginBottom: "10px",
-            }}
-          >
-            FAMT ARENA
-          </div>
-
-          <h1
-            style={{
-              margin: "0 0 8px",
-            }}
-          >
-            Sports Admin
-          </h1>
-
-          <p
-            style={{
-              color: "#9ca3af",
-              marginBottom: "25px",
-            }}
-          >
-            Administrator access
+      <div className="sports-login-screen">
+        <div className="sports-login-card">
+          <div className="sports-login-badge">FAMT Arena • Administration</div>
+          <h1 className="sports-login-title">Sports Admin</h1>
+          <p className="sports-login-subtitle">
+            Secure portal for tournament draws, matches, registrations & standings
           </p>
 
-          <input
-            type="password"
-            placeholder="Admin password"
-            value={password}
-            onChange={(e) =>
-              setPassword(e.target.value)
-            }
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              padding: "13px",
-              background: "#080b14",
-              color: "#fff",
-              border: "1px solid #374151",
-              marginBottom: "15px",
-            }}
-          />
+          {error && <div className="sports-alert sports-alert-error">{error}</div>}
 
-          {error && (
-            <div
-              style={{
-                color: "#f87171",
-                marginBottom: "15px",
-                fontSize: "14px",
-              }}
-            >
-              {error}
+          <form onSubmit={handleLogin}>
+            <div className="sports-login-group">
+              <label htmlFor="sports-admin-pwd">Administrator Password</label>
+              <input
+                id="sports-admin-pwd"
+                type="password"
+                className="sports-input"
+                style={{ width: "100%", boxSizing: "border-box" }}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password..."
+                autoFocus
+              />
             </div>
-          )}
-
-          <button
-            type="submit"
-            style={{
-              width: "100%",
-              padding: "14px",
-              border: "none",
-              background: "#e63946",
-              color: "#fff",
-              fontWeight: "800",
-              cursor: "pointer",
-            }}
-          >
-            LOGIN
-          </button>
-        </form>
+            <button
+              type="submit"
+              className="sports-btn sports-btn-primary"
+              style={{ width: "100%", padding: "12px" }}
+              disabled={loading}
+            >
+              {loading ? "Authenticating..." : "Sign In to Sports Admin"}
+            </button>
+          </form>
+        </div>
       </div>
     );
   }
 
-  // ======================================================
-  // ADMIN PANEL
-  // ======================================================
-
+  // =============================================================
+  // AUTHENTICATED SPORTS ADMIN PORTAL
+  // =============================================================
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "#080b14",
-        color: "#fff",
-        padding: "110px 25px 50px",
-      }}
-    >
-      <div
-        style={{
-          maxWidth: "1400px",
-          margin: "0 auto",
-        }}
-      >
-        {/* =================================================
-            HEADER
-        ================================================= */}
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "20px",
-            marginBottom: "30px",
-            flexWrap: "wrap",
-          }}
-        >
+    <div className="sports-admin-root">
+      {/* -------------------------------------------------------
+          TOP HEADER
+          ------------------------------------------------------- */}
+      <header className="sports-admin-header">
+        <div className="sports-header-branding">
+          <div className="sports-brand-icon">🏆</div>
           <div>
-            <div
-              style={{
-                fontSize: "12px",
-                letterSpacing: "3px",
-                color: "#facc15",
-                fontWeight: "800",
-              }}
-            >
-              FAMT ARENA
-            </div>
-
-            <h1
-              style={{
-                margin: "5px 0",
-              }}
-            >
-              SPORTS ADMIN
-            </h1>
-
-            <p
-              style={{
-                color: "#9ca3af",
-              }}
-            >
-              Manage registrations, matches,
-              scores, draws and results.
-            </p>
+            <h1 className="sports-brand-title">FAMT Arena — Sports Admin</h1>
+            <p className="sports-brand-subtitle">Tournament Operations & Live Match Management</p>
           </div>
-
-          <button
-            onClick={handleLogout}
-            style={{
-              padding: "11px 18px",
-              background: "transparent",
-              border: "1px solid #374151",
-              color: "#fff",
-              cursor: "pointer",
-            }}
-          >
-            LOGOUT
-          </button>
         </div>
 
-        {/* =================================================
-            NAVIGATION
-        ================================================= */}
-
-        <div
-          style={{
-            display: "flex",
-            gap: "8px",
-            flexWrap: "wrap",
-            marginBottom: "30px",
-          }}
-        >
-          {
-         [
-            ["dashboard", "📊 Dashboard"],
-            ["registrations", "👥 Registrations"],
-            ["registration-control", "🔐 Registration Control"],
-            ["draws", "🎲 Draw Lots"],
-            ["matches", "🏟️ Matches"],
-            ["results", "🥇 Winners / Results"],
-            ["points", "🏆 Point Table"],
-          ]
-          .map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => {
-                setActiveTab(id);
-                setMessage("");
-                setError("");
-              }}
-              style={{
-                padding: "11px 16px",
-                border: "1px solid #374151",
-                background:
-                  activeTab === id
-                    ? "#e63946"
-                    : "#111827",
-                color: "#fff",
-                cursor: "pointer",
-                fontWeight: "700",
-              }}
-            >
-              {label}
-            </button>
-          ))}
-
+        <div className="sports-header-actions">
+          <span className="sports-badge badge-open">Role: {adminRole}</span>
           <button
-            onClick={fetchAdminData}
-            style={{
-              padding: "11px 16px",
-              border: "1px solid #374151",
-              background: "#111827",
-              color: "#fff",
-              cursor: "pointer",
+            onClick={() => {
+              setMessage("");
+              setError("");
+              fetchAdminData();
+              if (selectedTournamentCategory) fetchCategoryDraw(selectedTournamentCategory);
             }}
+            className="sports-btn sports-btn-secondary sports-btn-sm"
+            title="Refresh live data"
           >
             ↻ Refresh
           </button>
+          <button onClick={handleLogout} className="sports-btn sports-btn-outline sports-btn-sm">
+            Sign Out
+          </button>
         </div>
+      </header>
 
-        {/* =================================================
-            LOADING
-        ================================================= */}
-
-        {loading && (
-          <div
-            style={{
-              padding: "15px",
-              background: "#111827",
-              marginBottom: "20px",
+      {/* -------------------------------------------------------
+          SIMPLIFIED 5-TAB NAVIGATION BAR
+          ------------------------------------------------------- */}
+      <nav className="sports-nav-bar">
+        {[
+          ["dashboard", "📊 Dashboard"],
+          ["registrations", "👥 Registrations"],
+          ["tournament", "⚔️ Tournament"],
+          ["results", "🏆 Results & Points"],
+          ["settings", "⚙️ Settings"],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            className={`sports-nav-tab ${activeTab === id ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab(id);
+              setMessage("");
+              setError("");
             }}
           >
-            Loading Sports data...
-          </div>
-        )}
+            {label}
+          </button>
+        ))}
+      </nav>
 
-        {/* =================================================
-            SUCCESS MESSAGE
-        ================================================= */}
-
+      {/* -------------------------------------------------------
+          GLOBAL NOTIFICATIONS / ALERTS
+          ------------------------------------------------------- */}
+      <main className="sports-admin-main">
         {message && (
-          <div
-            style={{
-              padding: "14px",
-              background: "#12351f",
-              border: "1px solid #26733c",
-              color: "#86efac",
-              marginBottom: "20px",
-            }}
-          >
-            {message}
+          <div className="sports-alert sports-alert-success">
+            <span>✓ {message}</span>
+            <button
+              onClick={() => setMessage("")}
+              style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer" }}
+            >
+              ✕
+            </button>
           </div>
         )}
-
-        {/* =================================================
-            ERROR MESSAGE
-        ================================================= */}
 
         {error && (
-          <div
-            style={{
-              padding: "14px",
-              background: "#351519",
-              border: "1px solid #7f1d1d",
-              color: "#fca5a5",
-              marginBottom: "20px",
-            }}
-          >
-            {error}
+          <div className="sports-alert sports-alert-error">
+            <span>✕ {error}</span>
+            <button
+              onClick={() => setError("")}
+              style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer" }}
+            >
+              ✕
+            </button>
           </div>
         )}
 
-        {/* =================================================
-            DASHBOARD
-        ================================================= */}
-
+        {/* =====================================================
+            TAB 1: DASHBOARD
+            ===================================================== */}
         {activeTab === "dashboard" && (
-          <>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit, minmax(200px, 1fr))",
-                gap: "15px",
-                marginBottom: "30px",
-              }}
-            >
-              <StatCard
-                icon="🏅"
-                value={sports.length}
-                label="Sports"
-              />
+          <div>
+            {/* 4 Stat Cards */}
+            <div className="sports-stats-grid">
+              <div className="sports-stat-card">
+                <div className="sports-stat-icon-wrapper stat-icon-registrations">👥</div>
+                <div>
+                  <div className="sports-stat-value">{entries.length}</div>
+                  <div className="sports-stat-label">Total Registrations</div>
+                </div>
+              </div>
 
-              <StatCard
-                icon="👥"
-                value={entries.length}
-                label="Registrations"
-              />
-
-              <StatCard
-                icon="🏟️"
-                value={matches.length}
-                label="Matches"
-              />
-
-              <StatCard
-                icon="🔴"
-                value={liveMatches.length}
-                label="Live Matches"
-              />
-
-              <StatCard
-                icon="🟢"
-                value={
-                  registrationControls.filter(
-                    (item) =>
-                      getRegistrationStatus(item) ===
-                      "OPEN"
-                  ).length
-                }
-                label="Open Registrations"
-              />
-            </div>
-
-            <Section title="Sports">
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "repeat(auto-fit, minmax(220px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {sports.map((sport) => (
-                  <div
-                    key={sport.id}
-                    style={{
-                      padding: "18px",
-                      background: "#111827",
-                      border: "1px solid #263044",
-                    }}
-                  >
-                    <strong>
-                      {sport.name}
-                    </strong>
-
-                    {sport.description && (
-                      <p
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                          marginBottom: 0,
-                        }}
-                      >
-                        {sport.description}
-                      </p>
-                    )}
+              <div className="sports-stat-card">
+                <div className="sports-stat-icon-wrapper stat-icon-upcoming">⏳</div>
+                <div>
+                  <div className="sports-stat-value">
+                    {matches.filter((m) => m.status === "UPCOMING" || m.status === "LIVE").length}
                   </div>
-                ))}
-              </div>
-            </Section>
-          </>
-        )}
-
-        {/* =================================================
-            REGISTRATIONS
-        ================================================= */}
-
-        {activeTab === "registrations" && (
-          <Section
-            title={`Registrations (${filteredRegistrations.length})`}
-          >
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit, minmax(250px, 1fr))",
-                gap: "15px",
-                marginBottom: "20px",
-                padding: "20px",
-                background: "#111827",
-                border: "1px solid #263044",
-              }}
-            >
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                    fontWeight: "700",
-                    marginBottom: "8px",
-                  }}
-                >
-                  SPORT
-                </label>
-
-                <select
-                  value={
-                    selectedRegistrationSport
-                  }
-                  onChange={(e) => {
-                    setSelectedRegistrationSport(
-                      e.target.value
-                    );
-
-                    setSelectedRegistrationCategory(
-                      ""
-                    );
-                  }}
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "12px",
-                    background: "#080b14",
-                    color: "#fff",
-                    border: "1px solid #374151",
-                    cursor: "pointer",
-                  }}
-                >
-                  <option value="">
-                    All Sports
-                  </option>
-
-                  {registrationSports.map(
-                    (sport) => (
-                      <option
-                        key={sport.id}
-                        value={sport.id}
-                      >
-                        {sport.name}
-                      </option>
-                    )
-                  )}
-                </select>
+                  <div className="sports-stat-label">Upcoming / Live Matches</div>
+                </div>
               </div>
 
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                    fontWeight: "700",
-                    marginBottom: "8px",
-                  }}
-                >
-                  CATEGORY
-                </label>
+              <div className="sports-stat-card">
+                <div className="sports-stat-icon-wrapper stat-icon-completed">✅</div>
+                <div>
+                  <div className="sports-stat-value">
+                    {matches.filter((m) => m.status === "COMPLETED").length}
+                  </div>
+                  <div className="sports-stat-label">Completed Matches</div>
+                </div>
+              </div>
 
-                <select
-                  value={
-                    selectedRegistrationCategory
-                  }
-                  onChange={(e) =>
-                    setSelectedRegistrationCategory(
-                      e.target.value
-                    )
-                  }
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "12px",
-                    background: "#080b14",
-                    color: "#fff",
-                    border: "1px solid #374151",
-                    cursor: "pointer",
-                  }}
-                >
-                  <option value="">
-                    All Categories
-                  </option>
-
-                  {registrationCategories.map(
-                    (category) => (
-                      <option
-                        key={category.id}
-                        value={category.id}
-                      >
-                        {category.name}
-                      </option>
-                    )
-                  )}
-                </select>
+              <div className="sports-stat-card">
+                <div className="sports-stat-icon-wrapper stat-icon-standings">🏅</div>
+                <div>
+                  <div className="sports-stat-value">
+                    {pointTable.length > 0 ? pointTable[0].department?.name || "Ready" : "—"}
+                  </div>
+                  <div className="sports-stat-label">Leaderboard #1 Leader</div>
+                </div>
               </div>
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "15px",
-                flexWrap: "wrap",
-                marginBottom: "20px",
-                padding: "15px 0",
-              }}
-            >
-              <div
-                style={{
-                  color: "#9ca3af",
-                  fontSize: "14px",
-                }}
-              >
-                Showing{" "}
-                <strong
-                  style={{
-                    color: "#fff",
-                    fontSize: "16px",
-                  }}
-                >
-                  {filteredRegistrations.length}
-                </strong>{" "}
-                registration
-                {filteredRegistrations.length !==
-                1
-                  ? "s"
-                  : ""}
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  gap: "10px",
-                  flexWrap: "wrap",
-                }}
-              >
-                {(selectedRegistrationSport !==
-                  "" ||
-                  selectedRegistrationCategory !==
-                    "") && (
-                  <button
-                    onClick={() => {
-                      setSelectedRegistrationSport(
-                        ""
-                      );
-                      setSelectedRegistrationCategory(
-                        ""
-                      );
-                    }}
-                    style={{
-                      padding: "10px 15px",
-                      background: "transparent",
-                      border:
-                        "1px solid #374151",
-                      color: "#facc15",
-                      cursor: "pointer",
-                      fontWeight: "700",
-                    }}
-                  >
-                    CLEAR FILTERS
-                  </button>
-                )}
-
+            {/* Upcoming Matches Preview */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">⏳ Upcoming & Live Matches</h2>
+                  <p className="sports-card-subtitle">Matches scheduled across all sports and categories</p>
+                </div>
                 <button
-                  onClick={
-                    downloadRegistrationsPDF
-                  }
-                  disabled={
-                    filteredRegistrations.length ===
-                    0
-                  }
-                  style={{
-                    padding: "10px 17px",
-                    border: "none",
-                    background:
-                      filteredRegistrations.length ===
-                      0
-                        ? "#374151"
-                        : "#e63946",
-                    color: "#fff",
-                    cursor:
-                      filteredRegistrations.length ===
-                      0
-                        ? "not-allowed"
-                        : "pointer",
-                    fontWeight: "800",
-                    opacity:
-                      filteredRegistrations.length ===
-                      0
-                        ? 0.6
-                        : 1,
-                  }}
+                  className="sports-btn sports-btn-outline sports-btn-sm"
+                  onClick={() => setActiveTab("tournament")}
                 >
-                  📄 DOWNLOAD PDF
+                  Manage in Tournament →
                 </button>
               </div>
-            </div>
 
-            {(selectedRegistrationSport !==
-              "" ||
-              selectedRegistrationCategory !==
-                "") && (
-              <div
-                style={{
-                  marginBottom: "20px",
-                  padding: "12px 15px",
-                  background: "#111827",
-                  border:
-                    "1px solid #263044",
-                  color: "#9ca3af",
-                  fontSize: "13px",
-                }}
-              >
-                <strong
-                  style={{
-                    color: "#fff",
-                  }}
-                >
-                  Active Filter:
-                </strong>{" "}
-                {selectedRegistrationSport
-                  ? selectedSportObject?.name ||
-                    "Selected Sport"
-                  : "All Sports"}{" "}
-                →{" "}
-                {selectedRegistrationCategory
-                  ? selectedCategoryObjectName(
-                      registrationCategories,
-                      selectedRegistrationCategory
-                    )
-                  : "All Categories"}
-              </div>
-            )}
-
-            {filteredRegistrations.length ===
-            0 ? (
-              <div
-                style={{
-                  padding: "35px",
-                  textAlign: "center",
-                  background: "#111827",
-                  border:
-                    "1px solid #263044",
-                  color: "#9ca3af",
-                }}
-              >
-                No registrations found for
-                the selected filter.
-              </div>
-            ) : (
-              <div
-                style={{
-                  overflowX: "auto",
-                }}
-              >
-                <table
-                  style={{
-                    width: "100%",
-                    borderCollapse:
-                      "collapse",
-                  }}
-                >
+              <div className="sports-table-container">
+                <table className="sports-table">
                   <thead>
                     <tr>
-                      <th style={thStyle}>
-                        #
-                      </th>
-
-                      <th style={thStyle}>
-                        Entry
-                      </th>
-
-                      <th style={thStyle}>
-                        Sport
-                      </th>
-
-                      <th style={thStyle}>
-                        Category
-                      </th>
-
-                      <th style={thStyle}>
-                        Department
-                      </th>
-
-                      <th style={thStyle}>
-                        Type
-                      </th>
-
-                      <th style={thStyle}>
-                        Players
-                      </th>
-
-                      <th style={thStyle}>
-                        Mobile No.
-                      </th>
-
-                      <th style={thStyle}>
-                        Email
-                      </th>
+                      <th>Match</th>
+                      <th>Sport & Category</th>
+                      <th>Round</th>
+                      <th>Participant A</th>
+                      <th>Participant B</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
-
                   <tbody>
-                    {filteredRegistrations.map(
-                      (
-                        entry,
-                        index
-                      ) => (
-                        <tr
-                          key={entry.id}
-                        >
-                          <td style={tdStyle}>
-                            {index + 1}
+                    {matches
+                      .filter((m) => m.status === "UPCOMING" || m.status === "LIVE")
+                      .slice(0, 8)
+                      .map((m) => (
+                        <tr key={m.id}>
+                          <td>
+                            <strong>#{m.id}</strong>
                           </td>
-
-                          <td style={tdStyle}>
-                            {entry.name ||
-                              "-"}
+                          <td>
+                            {m.sport?.name || m.category?.sport?.name || "Sport"} •{" "}
+                            {m.category?.name || "General"}
                           </td>
-
-                          <td style={tdStyle}>
-                            {entry.category
-                              ?.sport
-                              ?.name ||
-                              entry.sport
-                                ?.name ||
-                              "-"}
+                          <td>{m.round?.name || `Round ${m.round?.roundNo || 1}`}</td>
+                          <td>
+                            <strong>{getEntryName(m.entryA, m.entryAId)}</strong>
+                            <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                              {getEntryDept(m.entryA)}
+                            </div>
                           </td>
-
-                          <td style={tdStyle}>
-                            {entry.category
-                              ?.name ||
-                              "-"}
+                          <td>
+                            <strong>{getEntryName(m.entryB, m.entryBId)}</strong>
+                            <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                              {getEntryDept(m.entryB)}
+                            </div>
                           </td>
-
-                          <td style={tdStyle}>
-                            {entry.department
-                              ?.name ||
-                              "-"}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {entry.entryType ||
-                              "-"}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {Array.isArray(
-                              entry.players
-                            ) &&
-                            entry
-                              .players
-                              .length >
-                              0 ? (
-                              entry.players.map(
-                                (
-                                  p,
-                                  playerIndex
-                                ) => (
-                                  <div
-                                    key={
-                                      p.id ||
-                                      p.playerId ||
-                                      playerIndex
-                                    }
-                                    style={{
-                                      marginBottom:
-                                        "4px",
-                                    }}
-                                  >
-                                    {p.player
-                                      ?.name ||
-                                      p.name ||
-                                      "-"}
-                                  </div>
-                                )
-                              )
-                            ) : (
-                              "-"
-                            )}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {getMobileNumber(
-                              entry
-                            )}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {getEmail(
-                              entry
-                            )}
+                          <td>
+                            <span
+                              className={`sports-badge ${
+                                m.status === "LIVE" ? "badge-live" : "badge-upcoming"
+                              }`}
+                            >
+                              {m.status}
+                            </span>
                           </td>
                         </tr>
-                      )
+                      ))}
+                    {matches.filter((m) => m.status === "UPCOMING" || m.status === "LIVE").length === 0 && (
+                      <tr>
+                        <td colSpan="6" className="sports-empty-state">
+                          No upcoming matches scheduled. Select a category in the Tournament tab to generate
+                          draws!
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
               </div>
-            )}
-          </Section>
-        )}
+            </div>
 
-        {/* =================================================
-            REGISTRATION CONTROL
-        ================================================= */}
-
-        {activeTab ===
-          "registration-control" && (
-          <Section title="Registration Control">
-            <p
-              style={{
-                color: "#9ca3af",
-                marginTop: "-5px",
-                marginBottom: "25px",
-              }}
-            >
-              Open or close registration
-              for each sports category.
-            </p>
-
-            {registrationControls.length ===
-            0 ? (
-              <p
-                style={{
-                  color: "#9ca3af",
-                }}
-              >
-                No registration categories
-                found.
-              </p>
-            ) : (
-              <div
-                style={{
-                  display: "grid",
-                  gap: "15px",
-                }}
-              >
-                {registrationControls.map(
-                  (item) => {
-                    const status =
-                      getRegistrationStatus(
-                        item
-                      );
-
-                    const category =
-                      item.category ||
-                      item;
-
-                    const sportName =
-                      item.sport?.name ||
-                      category.sport
-                        ?.name ||
-                      "-";
-
-                    const categoryName =
-                      item.category?.name ||
-                      item.name ||
-                      "-";
-
-                    const categoryId =
-                      item.categoryId ||
-                      item.id;
-
-                    return (
-                      <div
-                        key={categoryId}
-                        style={{
-                          background:
-                            "#111827",
-                          border:
-                            "1px solid #263044",
-                          padding: "20px",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display:
-                              "flex",
-                            justifyContent:
-                              "space-between",
-                            alignItems:
-                              "flex-start",
-                            gap: "20px",
-                            flexWrap:
-                              "wrap",
-                          }}
-                        >
-                          <div>
-                            <div
-                              style={{
-                                fontSize:
-                                  "12px",
-                                color:
-                                  "#facc15",
-                                fontWeight:
-                                  "800",
-                                letterSpacing:
-                                  "1px",
-                                marginBottom:
-                                  "6px",
-                              }}
-                            >
-                              {sportName}
-                            </div>
-
-                            <h3
-                              style={{
-                                margin:
-                                  "0 0 8px",
-                              }}
-                            >
-                              {
-                                categoryName
-                              }
-                            </h3>
-
-                            <div
-                              style={{
-                                color:
-                                  "#9ca3af",
-                                fontSize:
-                                  "14px",
-                              }}
-                            >
-                              Entry Type:{" "}
-                              {item.entryType ||
-                                category.entryType ||
-                                "-"}
-                            </div>
-
-                            {item.registrationEnds && (
-                              <div
-                                style={{
-                                  color:
-                                    "#9ca3af",
-                                  fontSize:
-                                    "14px",
-                                  marginTop:
-                                    "5px",
-                                }}
-                              >
-                                Deadline:{" "}
-                                {formatDate(
-                                  item.registrationEnds
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          <StatusBadge
-                            status={status}
-                          />
-                        </div>
-
-                        <div
-                          style={{
-                            marginTop: "20px",
-                            paddingTop:
-                              "18px",
-                            borderTop:
-                              "1px solid #263044",
-                          }}
-                        >
-                          {status !==
-                            "OPEN" && (
-                            <div
-                              style={{
-                                marginBottom:
-                                  "12px",
-                              }}
-                            >
-                              <label
-                                style={{
-                                  display:
-                                    "block",
-                                  color:
-                                    "#9ca3af",
-                                  fontSize:
-                                    "13px",
-                                  marginBottom:
-                                    "7px",
-                                }}
-                              >
-                                Registration
-                                Deadline
-                              </label>
-
-                              <input
-                                type="datetime-local"
-                                value={
-                                  deadlineValues[
-                                    categoryId
-                                  ] || ""
-                                }
-                                onChange={(
-                                  e
-                                ) =>
-                                  setDeadlineValues(
-                                    (
-                                      previous
-                                    ) => ({
-                                      ...previous,
-                                      [categoryId]:
-                                        e.target
-                                          .value,
-                                    })
-                                  )
-                                }
-                                style={{
-                                  ...inputStyle,
-                                  maxWidth:
-                                    "300px",
-                                  marginTop: 0,
-                                }}
-                              />
-                            </div>
-                          )}
-
-                          <div
-                            style={{
-                              display:
-                                "flex",
-                              gap: "10px",
-                              flexWrap:
-                                "wrap",
-                            }}
-                          >
-                            {status !==
-                              "OPEN" && (
-                              <button
-                                onClick={() =>
-                                  openRegistration(
-                                    categoryId
-                                  )
-                                }
-                                style={
-                                  primaryButton
-                                }
-                              >
-                                🟢 OPEN
-                                REGISTRATION
-                              </button>
-                            )}
-
-                            {status ===
-                              "OPEN" && (
-                              <button
-                                onClick={() =>
-                                  closeRegistration(
-                                    categoryId
-                                  )
-                                }
-                                style={
-                                  dangerButton
-                                }
-                              >
-                                🔴 CLOSE
-                                REGISTRATION
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }
-                )}
+            {/* Department Standings Snapshot */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">🏆 Overall Department Standings</h2>
+                  <p className="sports-card-subtitle">Real-time championship leaderboard</p>
+                </div>
+                <button
+                  className="sports-btn sports-btn-outline sports-btn-sm"
+                  onClick={() => setActiveTab("results")}
+                >
+                  Full Points Breakdown →
+                </button>
               </div>
-            )}
-          </Section>
+
+              <div className="sports-table-container">
+                <table className="sports-table">
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Department</th>
+                      <th>Gold 🥇</th>
+                      <th>Silver 🥈</th>
+                      <th>Bronze 🥉</th>
+                      <th>Total Points</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pointTable.slice(0, 6).map((standing, idx) => (
+                      <tr key={standing.id || idx}>
+                        <td>
+                          <strong>#{standing.rank || idx + 1}</strong>
+                        </td>
+                        <td>
+                          <strong>{standing.department?.name || `Department #${standing.departmentId}`}</strong>
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-gold">{standing.gold || 0}</span>
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-silver">{standing.silver || 0}</span>
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-bronze">{standing.bronze || 0}</span>
+                        </td>
+                        <td>
+                          <strong style={{ fontSize: "1.05rem", color: "#f87171" }}>
+                            {standing.totalPoints || 0} pts
+                          </strong>
+                        </td>
+                      </tr>
+                    ))}
+                    {pointTable.length === 0 && (
+                      <tr>
+                        <td colSpan="6" className="sports-empty-state">
+                          No department standings recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         )}
 
-        {/* =================================================
-            DRAW LOTS
-        ================================================= */}
-
-        {activeTab === "draws" && (
-          <Section title="Draw Lots">
-            <p
-              style={{
-                color: "#9ca3af",
-                marginTop: "-5px",
-                marginBottom: "25px",
-              }}
-            >
-              Generate and lock knockout draws
-              after registration closes.
-            </p>
-
-            {/* ==========================================
-                DRAW SELECTORS
-            ========================================== */}
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: "15px",
-                padding: "20px",
-                background: "#111827",
-                border: "1px solid #263044",
-                marginBottom: "20px",
-              }}
-            >
-              {/* SPORT */}
-
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                    fontWeight: "800",
-                    marginBottom: "8px",
-                  }}
-                >
-                  SPORT
-                </label>
-
+        {/* =====================================================
+            TAB 2: REGISTRATIONS
+            ===================================================== */}
+        {activeTab === "registrations" && (
+          <div>
+            {/* Top Filter & Controls Bar */}
+            <div className="sports-toolbar">
+              <div className="sports-toolbar-group">
+                <label className="sports-label">Sport:</label>
                 <select
-                  value={selectedDrawSport}
-                  onChange={(e) =>
-                    loadDrawCategories(
-                      e.target.value
-                    )
-                  }
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "13px",
-                    background: "#080b14",
-                    color: "#fff",
-                    border: "1px solid #374151",
-                    cursor: "pointer",
-                  }}
+                  className="sports-select"
+                  value={selectedRegSport}
+                  onChange={(e) => setSelectedRegSport(e.target.value)}
                 >
-                  <option value="">
-                    Select Sport
-                  </option>
+                  <option value="">All Sports</option>
+                  {sports.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
 
-                  {sports.map((sport) => (
-                    <option
-                      key={sport.id}
-                      value={sport.id}
-                    >
-                      {sport.name}
+                <label className="sports-label">Category:</label>
+                <select
+                  className="sports-select"
+                  value={selectedRegCategory}
+                  onChange={(e) => setSelectedRegCategory(e.target.value)}
+                >
+                  <option value="">All Categories</option>
+                  {(
+                    sports.find((s) => String(s.id) === String(selectedRegSport))?.categories || []
+                  ).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                <input
+                  type="text"
+                  placeholder="Search participant / dept..."
+                  className="sports-input"
+                  value={regSearchTerm}
+                  onChange={(e) => setRegSearchTerm(e.target.value)}
+                />
+              </div>
+
+              {/* Action Controls */}
+              <div className="sports-toolbar-group">
+                {activeCategoryForReg && (
+                  <span
+                    className={`sports-badge ${
+                      activeCategoryForReg.registrationStatus === "OPEN" ? "badge-open" : "badge-closed"
+                    }`}
+                  >
+                    {activeCategoryForReg.registrationStatus || "CLOSED"}
+                  </span>
+                )}
+
+                {selectedRegCategory && (
+                  <>
+                    {activeCategoryForReg?.registrationStatus === "OPEN" ? (
+                      <button
+                        onClick={() => handleToggleRegistration(false)}
+                        className="sports-btn sports-btn-danger sports-btn-sm"
+                        disabled={regActionLoading}
+                      >
+                        🔒 Close Registration
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => handleToggleRegistration(true)}
+                        className="sports-btn sports-btn-success sports-btn-sm"
+                        disabled={regActionLoading}
+                      >
+                        🔓 Open Registration
+                      </button>
+                    )}
+                  </>
+                )}
+
+                <button
+                  onClick={downloadRegistrationsPDF}
+                  className="sports-btn sports-btn-secondary sports-btn-sm"
+                  title="Export filtered registrations as PDF"
+                >
+                  📄 PDF
+                </button>
+                <button
+                  onClick={downloadRegistrationsCSV}
+                  className="sports-btn sports-btn-secondary sports-btn-sm"
+                  title="Export filtered registrations as CSV"
+                >
+                  📊 CSV
+                </button>
+              </div>
+            </div>
+
+            {/* Registrations Table */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">
+                    Registered Entries ({filteredRegistrations.length})
+                  </h2>
+                  <p className="sports-card-subtitle">
+                    Participant and team roster for championship validation
+                  </p>
+                </div>
+              </div>
+
+              <div className="sports-table-container">
+                <table className="sports-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Participant / Team</th>
+                      <th>Sport</th>
+                      <th>Category</th>
+                      <th>Department</th>
+                      <th>Type</th>
+                      <th>Mobile</th>
+                      <th>Email</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRegistrations.map((entry, idx) => (
+                      <tr key={entry.id}>
+                        <td>{idx + 1}</td>
+                        <td>
+                          <strong>
+                            {entry.name || entry.playerName || entry.teamName || `Entry #${entry.id}`}
+                          </strong>
+                        </td>
+                        <td>{entry.category?.sport?.name || "-"}</td>
+                        <td>{entry.category?.name || "-"}</td>
+                        <td>
+                          <strong>{entry.department?.name || entry.departmentName || "-"}</strong>
+                        </td>
+                        <td>
+                          <span style={{ fontSize: "0.8rem", color: "#9ca3af" }}>
+                            {entry.entryType || "INDIVIDUAL"}
+                          </span>
+                        </td>
+                        <td>{getMobileNumber(entry)}</td>
+                        <td>{getEmail(entry)}</td>
+                        <td>
+                          <span className="sports-badge badge-open">
+                            {entry.status || "CONFIRMED"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                    {filteredRegistrations.length === 0 && (
+                      <tr>
+                        <td colSpan="9" className="sports-empty-state">
+                          <div className="sports-empty-icon">👥</div>
+                          No registrations found for the selected filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =====================================================
+            TAB 3: TOURNAMENT (THE MAIN SECTION)
+            ===================================================== */}
+        {activeTab === "tournament" && (
+          <div>
+            {/* Step 1: Select Competition */}
+            <div className="sports-toolbar">
+              <div className="sports-toolbar-group">
+                <label className="sports-label">1. Sport:</label>
+                <select
+                  className="sports-select"
+                  value={selectedTournamentSport}
+                  onChange={(e) => setSelectedTournamentSport(e.target.value)}
+                >
+                  {sports.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+
+                <label className="sports-label">2. Category:</label>
+                <select
+                  className="sports-select"
+                  value={selectedTournamentCategory}
+                  onChange={(e) => setSelectedTournamentCategory(e.target.value)}
+                >
+                  {(
+                    sports.find((s) => String(s.id) === String(selectedTournamentSport))?.categories || []
+                  ).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* CATEGORY */}
-
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                    fontWeight: "800",
-                    marginBottom: "8px",
-                  }}
-                >
-                  CATEGORY
-                </label>
-
-                <select
-                  value={selectedDrawCategory}
-                  onChange={(e) =>
-                    loadDrawCategory(
-                      e.target.value
-                    )
-                  }
-                  disabled={
-                    !selectedDrawSport
-                  }
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "13px",
-                    background: "#080b14",
-                    color: "#fff",
-                    border: "1px solid #374151",
-                    cursor:
-                      !selectedDrawSport
-                        ? "not-allowed"
-                        : "pointer",
-                    opacity:
-                      !selectedDrawSport
-                        ? 0.6
-                        : 1,
-                  }}
-                >
-                  <option value="">
-                    Select Category
-                  </option>
-
-                  {drawCategories.map(
-                    (category) => (
-                      <option
-                        key={category.id}
-                        value={category.id}
-                      >
-                        {category.name}
-                      </option>
-                    )
-                  )}
-                </select>
-              </div>
-            </div>
-
-            {/* ==========================================
-                EMPTY STATE
-            ========================================== */}
-
-            {!selectedDrawCategory && (
-              <div
-                style={{
-                  padding: "45px 20px",
-                  textAlign: "center",
-                  background: "#111827",
-                  border:
-                    "1px solid #263044",
-                  color: "#9ca3af",
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: "42px",
-                    marginBottom: "12px",
-                  }}
-                >
-                  🎲
-                </div>
-
-                <h3
-                  style={{
-                    color: "#fff",
-                    marginBottom: "8px",
-                  }}
-                >
-                  Select a Sport and Category
-                </h3>
-
-                <p
-                  style={{
-                    margin: 0,
-                  }}
-                >
-                  Choose the event for which
-                  you want to manage the draw.
-                </p>
-              </div>
-            )}
-
-            {selectedDrawCategory && (
-  <div>
-    {/* ========================================
-        DRAW INFORMATION
-    ======================================== */}
-
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns:
-          "repeat(auto-fit, minmax(180px, 1fr))",
-        gap: "12px",
-        marginBottom: "20px",
-      }}
-    >
-      <DrawInfoCard
-        label="Sport"
-        value={
-          sports.find(
-            (sport) =>
-              String(sport.id) ===
-              String(selectedDrawSport)
-          )?.name || "-"
-        }
-      />
-
-      <DrawInfoCard
-        label="Category"
-        value={
-          selectedDrawCategoryObject?.name || "-"
-        }
-      />
-
-      <DrawInfoCard
-        label="Registrations"
-        value={drawEntries.length}
-      />
-
-      <DrawInfoCard
-        label="Registration"
-        value={drawRegistrationStatus}
-      />
-
-      <DrawInfoCard
-        label="Draw Status"
-        value={
-          isAthletics
-            ? "NOT APPLICABLE"
-            : selectedDraw?.status || "NOT CREATED"
-        }
-      />
-    </div>
-
-    {/* ========================================
-    ATHLETICS EVENT
-    NO DRAW / NO MATCH
-======================================== */}
-
-{isAthletics && (
-  <div
-    style={{
-      padding: "25px",
-      background: "#111827",
-      border: "1px solid #263044",
-      marginBottom: "20px",
-    }}
-  >
-    {/* ATHLETICS HEADER */}
-    <div
-      style={{
-        fontSize: "13px",
-        color: "#facc15",
-        fontWeight: "800",
-        letterSpacing: "1px",
-        marginBottom: "8px",
-      }}
-    >
-      ATHLETICS EVENT
-    </div>
-
-    <h2
-      style={{
-        margin: "0 0 10px",
-      }}
-    >
-      {selectedDrawCategoryObject?.name || "Athletics"}
-    </h2>
-
-    <p
-      style={{
-        color: "#9ca3af",
-        margin: 0,
-        lineHeight: 1.6,
-      }}
-    >
-      Athletics does not use draws or matches.
-      The administrator will directly enter the
-      1st, 2nd and 3rd position holders after the
-      event.
-    </p>
-
-    <div
-      style={{
-        marginTop: "18px",
-        padding: "14px",
-        background: "#3b2f08",
-        border: "1px solid #854d0e",
-        color: "#fde68a",
-      }}
-    >
-      🏃 Direct Result Entry is available below.
-    </div>
-
-    {/* ========================================
-        ATHLETICS REGISTERED ENTRIES
-    ======================================== */}
-
-    <div
-      style={{
-        marginTop: "20px",
-        padding: "20px",
-        background: "#080b14",
-        border: "1px solid #263044",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "15px",
-          flexWrap: "wrap",
-          marginBottom: "15px",
-        }}
-      >
-        <h3
-          style={{
-            margin: 0,
-          }}
-        >
-          Registered Entries
-        </h3>
-
-        <span
-          style={{
-            color: "#facc15",
-            fontWeight: "800",
-          }}
-        >
-          {drawEntries.length} Entries
-        </span>
-      </div>
-
-      {drawEntries.length === 0 ? (
-        <p
-          style={{
-            color: "#9ca3af",
-          }}
-        >
-          No registrations found for this category.
-        </p>
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gap: "8px",
-          }}
-        >
-          {drawEntries.map((entry, index) => (
-            <div
-              key={entry.id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "15px",
-                padding: "12px 14px",
-                background: "#111827",
-                border: "1px solid #263044",
-              }}
-            >
-              <div>
-                <strong>
-                  {index + 1}.{" "}
-                  {entry.name || `Entry ${entry.id}`}
-                </strong>
-
-                <div
-                  style={{
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                    marginTop: "4px",
-                  }}
-                >
-                  {entry.department?.name ||
-                    entry.departmentName ||
-                    "Department"}
-                </div>
-              </div>
-
-              <span
-                style={{
-                  color: "#6b7280",
-                  fontSize: "12px",
-                }}
-              >
-                #{entry.id}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-
-    {/* ========================================
-        ATHLETICS DIRECT RESULT ENTRY
-    ======================================== */}
-
-    <div
-      style={{
-        marginTop: "20px",
-        padding: "20px",
-        background: "#080b14",
-        border: "1px solid #263044",
-      }}
-    >
-      <div
-        style={{
-          marginBottom: "18px",
-        }}
-      >
-        <div
-          style={{
-            fontSize: "13px",
-            color: "#facc15",
-            fontWeight: "800",
-            letterSpacing: "1px",
-            marginBottom: "6px",
-          }}
-        >
-          DIRECT RESULT ENTRY
-        </div>
-
-        <h3
-          style={{
-            margin: 0,
-          }}
-        >
-          {selectedDrawCategoryObject?.name || "Athletics"} Results
-        </h3>
-
-        <p
-          style={{
-            color: "#9ca3af",
-            fontSize: "13px",
-            marginTop: "8px",
-          }}
-        >
-          Select the 1st, 2nd and 3rd position holders.
-        </p>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gap: "14px",
-        }}
-      >
-        {/* ========================================
-            1ST POSITION
-        ======================================== */}
-
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              fontWeight: "700",
-            }}
-          >
-            🥇 1st Position
-          </label>
-
-          <select
-            value={athleticsResults.first}
-            onChange={(e) =>
-              setAthleticsResults((prev) => ({
-                ...prev,
-                first: e.target.value,
-              }))
-            }
-            style={{
-              width: "100%",
-              padding: "11px",
-              background: "#111827",
-              color: "#fff",
-              border: "1px solid #263044",
-            }}
-          >
-            <option value="">
-              Select 1st position holder
-            </option>
-
-            {drawEntries.map((entry) => (
-              <option
-                key={entry.id}
-                value={entry.id}
-              >
-                {entry.name || `Entry ${entry.id}`}{" "}
-                —{" "}
-                {entry.department?.name ||
-                  entry.departmentName ||
-                  "Department"}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* ========================================
-            2ND POSITION
-        ======================================== */}
-
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              fontWeight: "700",
-            }}
-          >
-            🥈 2nd Position
-          </label>
-
-          <select
-            value={athleticsResults.second}
-            onChange={(e) =>
-              setAthleticsResults((prev) => ({
-                ...prev,
-                second: e.target.value,
-              }))
-            }
-            style={{
-              width: "100%",
-              padding: "11px",
-              background: "#111827",
-              color: "#fff",
-              border: "1px solid #263044",
-            }}
-          >
-            <option value="">
-              Select 2nd position holder
-            </option>
-
-            {drawEntries.map((entry) => (
-              <option
-                key={entry.id}
-                value={entry.id}
-              >
-                {entry.name || `Entry ${entry.id}`}{" "}
-                —{" "}
-                {entry.department?.name ||
-                  entry.departmentName ||
-                  "Department"}
-              </option>
-            ))}
-          </select>
-        </div>
-
-       {/* ========================================
-    3RD POSITION
-======================================== */}
-
-<div>
-  <label
-    style={{
-      display: "block",
-      marginBottom: "7px",
-      fontWeight: "700",
-    }}
-  >
-    🥉 3rd Position
-  </label>
-
-  <select
-    value={athleticsResults.third}
-    onChange={(e) =>
-      setAthleticsResults((prev) => ({
-        ...prev,
-        third: e.target.value,
-      }))
-    }
-    style={{
-      width: "100%",
-      padding: "11px",
-      background: "#111827",
-      color: "#fff",
-      border: "1px solid #263044",
-    }}
-  >
-    <option value="">
-      Select 3rd position holder
-    </option>
-
-    {drawEntries.map((entry) => (
-      <option
-        key={entry.id}
-        value={entry.id}
-      >
-        {entry.name || `Entry ${entry.id}`}{" "}
-        —{" "}
-        {entry.department?.name ||
-          entry.departmentName ||
-          "Department"}
-      </option>
-    ))}
-  </select>
-</div>
-{/* ========================================
-    SAVE RESULT
-======================================== */}
-
-<button
-  type="button"
-  disabled={
-    savingAthleticsResults ||
-    !athleticsResults.first ||
-    !athleticsResults.second ||
-    !athleticsResults.third ||
-    athleticsResults.first ===
-      athleticsResults.second ||
-    athleticsResults.first ===
-      athleticsResults.third ||
-    athleticsResults.second ===
-      athleticsResults.third
-  }
-  onClick={async () => {
-  const first = Number(
-    athleticsResults.first
-  );
-
-  const second = Number(
-    athleticsResults.second
-  );
-
-  const third = Number(
-    athleticsResults.third
-  );
-
-  if (!first || !second || !third) {
-    alert(
-      "Please select 1st, 2nd and 3rd positions."
-    );
-    return;
-  }
-
-  if (
-    first === second ||
-    first === third ||
-    second === third
-  ) {
-    alert(
-      "The same participant cannot have multiple positions."
-    );
-    return;
-  }
-
-  if (!selectedDrawCategory) {
-    setError(
-      "Please select an Athletics category."
-    );
-    return;
-  }
-
-  setSavingAthleticsResults(true);
-  setError("");
-  setMessage("");
-
-  try {
-    const response = await adminFetch(
-      `${API_URL}/results/athletics`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          categoryId: Number(
-            selectedDrawCategory
-          ),
-          firstEntryId: first,
-          secondEntryId: second,
-          thirdEntryId: third,
-          year: "2026-27",
-        }),
-      }
-    );
-
-    const data =
-      await response.json();
-
-    if (
-      !response.ok ||
-      !data.success
-    ) {
-      throw new Error(
-        data.message ||
-          "Failed to save Athletics results."
-      );
-    }
-
-    setMessage(
-      "Athletics results saved successfully. Points awarded: 5 / 3 / 1."
-    );
-
-    await fetchAdminData();
-
-  } catch (err) {
-    console.error(
-      "Athletics result save error:",
-      err
-    );
-
-    setError(
-      err.message ||
-        "Failed to save Athletics results."
-    );
-
-  } finally {
-    setSavingAthleticsResults(
-      false
-    );
-  }
-}}
-  style={{
-    marginTop: "8px",
-    padding: "12px 18px",
-    border: "none",
-    borderRadius: "6px",
-    background:
-      savingAthleticsResults ||
-      !athleticsResults.first ||
-      !athleticsResults.second ||
-      !athleticsResults.third ||
-      athleticsResults.first ===
-        athleticsResults.second ||
-      athleticsResults.first ===
-        athleticsResults.third ||
-      athleticsResults.second ===
-        athleticsResults.third
-        ? "#374151"
-        : "#facc15",
-    color:
-      savingAthleticsResults ||
-      !athleticsResults.first ||
-      !athleticsResults.second ||
-      !athleticsResults.third ||
-      athleticsResults.first ===
-        athleticsResults.second ||
-      athleticsResults.first ===
-        athleticsResults.third ||
-      athleticsResults.second ===
-        athleticsResults.third
-        ? "#9ca3af"
-        : "#111827",
-    fontWeight: "800",
-    cursor:
-      savingAthleticsResults ||
-      !athleticsResults.first ||
-      !athleticsResults.second ||
-      !athleticsResults.third ||
-      athleticsResults.first ===
-        athleticsResults.second ||
-      athleticsResults.first ===
-        athleticsResults.third ||
-      athleticsResults.second ===
-        athleticsResults.third
-        ? "not-allowed"
-        : "pointer",
-  }}
->
-  {savingAthleticsResults
-    ? "SAVING..."
-    : "SAVE ATHLETICS RESULT"}
-</button>
-
-     </div>
-   </div>
- </div>
- )}
-
-        {/* ========================================
-            REGISTRATION STATUS WARNING
-        ======================================== */}
-
-        {!isAthletics &&
-          drawRegistrationStatus !== "CLOSED" && (
-            <div
-              style={{
-                padding: "16px",
-                marginBottom: "20px",
-                background: "#3b2f08",
-                border: "1px solid #854d0e",
-                color: "#fde68a",
-              }}
-            >
-              <strong>
-                ⚠ Registration is{" "}
-                {drawRegistrationStatus}
-              </strong>
-
-              <div
-                style={{
-                  marginTop: "5px",
-                  fontSize: "14px",
-                }}
-              >
-                Close registration before
-                generating the draw.
-              </div>
-            </div>
-          )}
-
-        {/* ========================================
-            ENTRY LIST
-        ======================================== */}
-
-        {!isAthletics && (
-        <div
-          style={{
-            background: "#111827",
-            border: "1px solid #263044",
-            padding: "20px",
-            marginBottom: "20px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: "15px",
-              flexWrap: "wrap",
-              marginBottom: "15px",
-            }}
-          >
-            <h3
-              style={{
-                margin: 0,
-              }}
-            >
-              Registered Entries
-            </h3>
-
-            <span
-              style={{
-                color: "#facc15",
-                fontWeight: "800",
-              }}
-            >
-              {drawEntries.length} Entries
-            </span>
-          </div>
-
-          {drawEntries.length === 0 ? (
-            <p
-              style={{
-                color: "#9ca3af",
-              }}
-            >
-              No registrations found for this
-              category.
-            </p>
-          ) : (
-            <div
-              style={{
-                display: "grid",
-                gap: "8px",
-              }}
-            >
-              {drawEntries.map(
-                (entry, index) => (
-                  <div
-                    key={entry.id}
-                    style={{
-                      display: "flex",
-                      justifyContent:
-                        "space-between",
-                      alignItems: "center",
-                      gap: "15px",
-                      padding: "12px 14px",
-                      background: "#080b14",
-                      border:
-                        "1px solid #263044",
-                    }}
-                  >
-                    <div>
-                      <strong>
-                        {index + 1}.{" "}
-                        {entry.name ||
-                          `Entry ${entry.id}`}
-                      </strong>
-
-                      <div
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                          marginTop: "4px",
-                        }}
-                      >
-                        {entry.department?.name ||
-                          entry.departmentName ||
-                          "Department"}
-                      </div>
-                    </div>
-
-                    <span
-                      style={{
-                        color: "#6b7280",
-                        fontSize: "12px",
-                      }}
-                    >
-                      #{entry.id}
-                    </span>
-                  </div>
-                )
-              )}
-            </div>
-          )}
-        </div>
-        )}
-
-    {!isAthletics && (
-      <div>
-        
-                {/* ========================================
-                    DRAW ACTIONS
-                ======================================== */}
-
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "10px",
-                    flexWrap: "wrap",
-                    marginBottom: "25px",
-                  }}
-                >
-                  {!isAthletics && !selectedDraw && (
-                    <button
-                      onClick={createDraw}
-                      disabled={
-                        drawLoading ||
-                        drawRegistrationStatus !== "CLOSED" ||
-                        drawEntries.length < 2
-                      }
-                      style={{
-                        ...primaryButton,
-                        opacity:
-                          drawLoading ||
-                          drawRegistrationStatus !== "CLOSED" ||
-                          drawEntries.length < 2
-                            ? 0.5
-                            : 1,
-                        cursor:
-                          drawLoading ||
-                          drawRegistrationStatus !== "CLOSED" ||
-                          drawEntries.length < 2
-                            ? "not-allowed"
-                            : "pointer",
-                      }}
-                    >
-                      🎲 CREATE DRAW
-                    </button>
-                  )}
-
-                  {!isAthletics &&
-                    selectedDraw?.status === "DRAFT" && (
+              {/* Step 2: Contextual Action Buttons */}
+              <div className="sports-toolbar-group">
+                {isSelectedSportAthletics ? (
+                  <span className="sports-badge badge-upcoming">
+                    Athletics: Uses Direct Podium Scoring
+                  </span>
+                ) : (
+                  <>
+                    {/* Draw Generation Button */}
+                    {(!currentDraw?.rounds || currentDraw.rounds.length === 0) && (
                       <button
-                        onClick={generateDraw}
-                        disabled={
-                          drawLoading ||
-                          drawRegistrationStatus !== "CLOSED"
-                        }
-                        style={{
-                          ...primaryButton,
-                          opacity:
-                            drawLoading ||
-                            drawRegistrationStatus !== "CLOSED"
-                              ? 0.5
-                              : 1,
-                          cursor:
-                            drawLoading ||
-                            drawRegistrationStatus !== "CLOSED"
-                              ? "not-allowed"
-                              : "pointer",
-                        }}
+                        onClick={handleGenerateDraw}
+                        className="sports-btn sports-btn-primary sports-btn-sm"
+                        disabled={drawLoading || currentCategoryEntriesCount < 2}
                       >
-                        🎲 GENERATE LOTS
+                        🎲 Generate Draw ({currentCategoryEntriesCount} entries)
                       </button>
                     )}
-                      {!isAthletics &&
-                        selectedDraw?.status === "GENERATED" && (
-                          <button
-                            onClick={lockDraw}
-                            disabled={drawLoading}
-                            style={{
-                              ...primaryButton,
-                              opacity: drawLoading ? 0.5 : 1,
-                              cursor: drawLoading ? "not-allowed" : "pointer",
-                            }}
+
+                    {/* Download & Reset actions (visible once draw is generated) */}
+                    {currentDraw?.rounds && currentDraw.rounds.length > 0 && (
+                      <>
+                        <button
+                          onClick={downloadDrawPDF}
+                          className="sports-btn sports-btn-secondary sports-btn-sm"
+                        >
+                          📄 Download PDF
+                        </button>
+                        <button
+                          onClick={downloadDrawCSV}
+                          className="sports-btn sports-btn-secondary sports-btn-sm"
+                        >
+                          📊 Download CSV
+                        </button>
+                        <button
+                          onClick={handleOpenResetModal}
+                          className="sports-btn sports-btn-danger sports-btn-sm"
+                        >
+                          ⚠️ Reset Category
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Athletics Notice if Athletics selected */}
+            {isSelectedSportAthletics ? (
+              <div className="sports-card">
+                <div className="sports-card-header">
+                  <div>
+                    <h2 className="sports-card-title">🏃 Athletics Competition Workflow</h2>
+                    <p className="sports-card-subtitle">
+                      Athletics competitions (e.g. 100m, 200m, Relay, Shot Put) use direct podium scoring
+                      rather than knockout brackets.
+                    </p>
+                  </div>
+                  <button
+                    className="sports-btn sports-btn-primary"
+                    onClick={() => setActiveTab("results")}
+                  >
+                    Go to Results & Declare Podium →
+                  </button>
+                </div>
+                <div style={{ color: "#9ca3af", fontSize: "0.9rem" }}>
+                  Registered entries for this event: <strong>{currentCategoryEntriesCount}</strong>.
+                  Once track & field events conclude, use the Results tab to assign Gold, Silver, and Bronze
+                  points directly to departments.
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Step 6: Tournament Progress Summary */}
+                {currentDraw && (
+                  <div className="sports-progress-card">
+                    <div className="sports-progress-header">
+                      <div>
+                        <strong style={{ fontSize: "1.1rem", color: "#f3f4f6" }}>
+                          {activeCategoryForTournament?.name || "Category"} Tournament Progress
+                        </strong>
+                        <div style={{ fontSize: "0.85rem", color: "#9ca3af", marginTop: "2px" }}>
+                          Status:{" "}
+                          <span
+                            className={`sports-badge ${
+                              currentDraw.status === "COMPLETED"
+                                ? "badge-completed"
+                                : currentDraw.status === "IN_PROGRESS"
+                                ? "badge-live"
+                                : "badge-upcoming"
+                            }`}
                           >
-                            🔒 LOCK DRAW
+                            {currentDraw.status || "ACTIVE"}
+                          </span>{" "}
+                          • Participants: <strong>{currentCategoryEntriesCount}</strong> • Matches:{" "}
+                          <strong>
+                            {completedDrawMatches.length} / {allDrawMatches.length} Completed
+                          </strong>
+                        </div>
+                      </div>
+
+                      {/* Advance Round Button if eligible */}
+                      {activeRound &&
+                        activeRound.matches?.length > 0 &&
+                        activeRound.matches.every((m) => m.status === "COMPLETED") &&
+                        currentDraw.status !== "COMPLETED" && (
+                          <button
+                            onClick={handleAdvanceRound}
+                            className="sports-btn sports-btn-success sports-btn-sm"
+                            disabled={drawLoading}
+                          >
+                            ⚡ Advance to Next Round →
                           </button>
                         )}
-                  {!isAthletics && selectedDraw && (
-                    <button
-                      onClick={downloadDrawPDF}
-                      disabled={drawLoading}
-                      style={{
-                        ...secondaryButton,
-                        opacity: drawLoading ? 0.5 : 1,
-                      }}
-                    >
-                      📄 DOWNLOAD DRAW PDF
-                    </button>
-                  )}
+                    </div>
 
-                  {!isAthletics &&
-                    selectedDraw &&
-                    (selectedDraw.status === "GENERATED" ||
-                      selectedDraw.status === "LOCKED") && (
-                      <button
-                        onClick={resetDraw}
-                        disabled={drawLoading}
+                    <div className="sports-progress-bar-bg">
+                      <div
+                        className="sports-progress-bar-fill"
                         style={{
-                          ...secondaryButton,
-                          opacity: drawLoading ? 0.5 : 1,
-                          border: "1px solid #ef4444",
-                          color: "#fca5a5",
+                          width: `${
+                            allDrawMatches.length > 0
+                              ? Math.round((completedDrawMatches.length / allDrawMatches.length) * 100)
+                              : 0
+                          }%`,
                         }}
-                      >
-                        ♻️ RESET / REGENERATE
-                      </button>
-                    )}
-
-                  {!isAthletics && selectedDraw && (
-                    <button
-                      onClick={() =>
-                        loadDrawCategory(selectedDrawCategory)
-                      }
-                      disabled={drawLoading}
-                      style={secondaryButton}
-                    >
-                      ↻ REFRESH DRAW
-                    </button>
-                  )}
-                </div>
-                {/* ========================================
-                    DRAW STATUS
-                ======================================== */}
-
-                {!isAthletics && selectedDraw && (
-                <div
-                  style={{
-                    padding: "15px",
-                    marginBottom: "20px",
-                    background: "#111827",
-                    border: "1px solid #263044",
-                }}
-                >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent:
-                          "space-between",
-                        alignItems:
-                          "center",
-                        gap: "15px",
-                        flexWrap:
-                          "wrap",
-                      }}
-                    >
-                      <div>
-                        <div
-                          style={{
-                            fontSize:
-                              "12px",
-                            color:
-                              "#9ca3af",
-                            marginBottom:
-                              "5px",
-                          }}
-                        >
-                          DRAW
-                        </div>
-
-                        <strong
-                          style={{
-                            fontSize:
-                              "18px",
-                          }}
-                        >
-                          {selectedDraw.name ||
-                            `${selectedDrawCategoryObject?.name} Draw`}
-                        </strong>
-                      </div>
-
-                      <DrawStatusBadge
-                        status={
-                          selectedDraw.status
-                        }
                       />
                     </div>
-
-                    {selectedDraw.createdAt && (
-                      <div
-                        style={{
-                          marginTop:
-                            "10px",
-                          color:
-                            "#6b7280",
-                          fontSize:
-                            "13px",
-                        }}
-                      >
-                        Created:{" "}
-                        {formatDate(
-                          selectedDraw.createdAt
-                        )}
-                      </div>
-                    )}
-
-                    {selectedDraw.lockedAt && (
-                      <div
-                        style={{
-                          marginTop:
-                            "5px",
-                          color:
-                            "#86efac",
-                          fontSize:
-                            "13px",
-                        }}
-                      >
-                        Locked:{" "}
-                        {formatDate(
-                          selectedDraw.lockedAt
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
 
-                {/* ========================================
-    BRACKET
-======================================== */}
-
-{!isAthletics &&
-  selectedDraw &&
-  Array.isArray(
-    selectedDraw.rounds
-  ) &&
-  selectedDraw.rounds.length >
-    0 && (
-    <div>
-      <h3
-        style={{
-          marginBottom: "15px",
-        }}
-      >
-        Tournament Bracket
-      </h3>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            `repeat(${selectedDraw.rounds.length}, minmax(230px, 1fr))`,
-          gap: "15px",
-          overflowX: "auto",
-          paddingBottom: "10px",
-        }}
-      >
-        {selectedDraw.rounds.map(
-          (round) => (
-            <div
-              key={round.id}
-              style={{
-                minWidth: "230px",
-              }}
-            >
-              <div
-                style={{
-                  padding: "12px",
-                  background: "#e63946",
-                  color: "#fff",
-                  fontWeight: "900",
-                  textAlign: "center",
-                  marginBottom: "10px",
-                }}
-              >
-                {round.name ||
-                  `Round ${round.roundNo}`}
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gap: "12px",
-                }}
-              >
-                {(round.matches || []).map(
-                  (
-                    match,
-                    matchIndex
-                  ) => (
-                    <BracketMatch
-                      key={match.id}
-                      match={match}
-                      index={matchIndex}
-                    />
-                  )
+                {/* Round Selector Tabs */}
+                {currentDraw?.rounds && currentDraw.rounds.length > 0 && (
+                  <div className="sports-round-pills">
+                    {currentDraw.rounds.map((r) => (
+                      <button
+                        key={r.id || r.roundNo}
+                        className={`sports-round-pill ${
+                          selectedRoundNo === r.roundNo ? "active" : ""
+                        }`}
+                        onClick={() => setSelectedRoundNo(r.roundNo)}
+                      >
+                        {r.name || `Round ${r.roundNo}`} (
+                        {(r.matches || []).filter((m) => m.status === "COMPLETED").length}/
+                        {(r.matches || []).length})
+                      </button>
+                    ))}
+                  </div>
                 )}
-              </div>
-            </div>
-          )
-        )}
-      </div>
-    </div>
-  )}
-                {/* ========================================
-                    GENERATED BUT NO ROUNDS
-                ======================================== */}
 
-                {selectedDraw &&
-                  selectedDraw.status !==
-                    "DRAFT" &&
-                  (!Array.isArray(
-                    selectedDraw.rounds
-                  ) ||
-                    selectedDraw.rounds
-                      .length ===
-                      0) && (
-                    <div
-                      style={{
-                        padding:
-                          "30px",
-                        textAlign:
-                          "center",
-                        background:
-                          "#111827",
-                        border:
-                          "1px solid #263044",
-                        color:
-                          "#9ca3af",
-                      }}
-                    >
-                      Draw data exists, but
-                      no bracket rounds were
-                      returned.
+                {/* Step 3: Draw Matches Table */}
+                <div className="sports-card">
+                  <div className="sports-card-header">
+                    <div>
+                      <h2 className="sports-card-title">
+                        {activeRound?.name || `Round ${selectedRoundNo}`} Fixtures
+                      </h2>
+                      <p className="sports-card-subtitle">
+                        Manage live scores, declare winners, and advance knockout brackets
+                      </p>
+                    </div>
+                  </div>
+
+                  {drawLoading ? (
+                    <div style={{ padding: "30px", textAlign: "center", color: "#9ca3af" }}>
+                      Loading tournament draw and fixtures...
+                    </div>
+                  ) : (
+                    <div className="sports-table-container">
+                      <table className="sports-table">
+                        <thead>
+                          <tr>
+                            <th>Match</th>
+                            <th>Round</th>
+                            <th>Participant A</th>
+                            <th style={{ textAlign: "center" }}>Score</th>
+                            <th>Participant B</th>
+                            <th>Status</th>
+                            <th style={{ textAlign: "right" }}>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(activeRound?.matches || []).map((match, idx) => (
+                            <tr key={match.id}>
+                              <td>
+                                <strong>#{match.id}</strong>
+                              </td>
+                              <td>{activeRound?.name || `Round ${activeRound?.roundNo}`}</td>
+                              <td>
+                                <strong
+                                  style={{
+                                    color: match.winnerId === match.entryAId ? "#34d399" : "inherit",
+                                  }}
+                                >
+                                  {getEntryName(match.entryA, match.entryAId)}
+                                </strong>
+                                <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                                  {getEntryDept(match.entryA)}
+                                </div>
+                              </td>
+                              <td style={{ textAlign: "center" }}>
+                                <span
+                                  style={{
+                                    fontSize: "1.1rem",
+                                    fontWeight: "800",
+                                    letterSpacing: "2px",
+                                    color: "#f3f4f6",
+                                  }}
+                                >
+                                  {match.score ? `${match.score.scoreA ?? 0} : ${match.score.scoreB ?? 0}` : "—"}
+                                </span>
+                              </td>
+                              <td>
+                                <strong
+                                  style={{
+                                    color: match.winnerId === match.entryBId ? "#34d399" : "inherit",
+                                  }}
+                                >
+                                  {getEntryName(match.entryB, match.entryBId)}
+                                </strong>
+                                <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                                  {getEntryDept(match.entryB)}
+                                </div>
+                              </td>
+                              <td>
+                                <span
+                                  className={`sports-badge ${
+                                    match.status === "COMPLETED"
+                                      ? "badge-completed"
+                                      : match.status === "LIVE"
+                                      ? "badge-live"
+                                      : "badge-upcoming"
+                                  }`}
+                                >
+                                  {match.status}
+                                </span>
+                              </td>
+                              <td style={{ textAlign: "right" }}>
+                                <button
+                                  onClick={() => handleOpenManageModal(match)}
+                                  className="sports-btn sports-btn-primary sports-btn-sm"
+                                >
+                                  ⚙️ Manage
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+
+                          {(!activeRound?.matches || activeRound.matches.length === 0) && (
+                            <tr>
+                              <td colSpan="7" className="sports-empty-state">
+                                <div className="sports-empty-icon">🎲</div>
+                                {currentCategoryEntriesCount >= 2 ? (
+                                  <div>
+                                    <p>No draw has been generated for this category yet.</p>
+                                    <button
+                                      onClick={handleGenerateDraw}
+                                      className="sports-btn sports-btn-primary"
+                                      disabled={drawLoading}
+                                    >
+                                      Generate Draw for {currentCategoryEntriesCount} Registered Participants
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <p>
+                                    Not enough registrations yet ({currentCategoryEntriesCount}). At least 2
+                                    participants are required to generate a draw.
+                                  </p>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   )}
                 </div>
-              )}
-            </div>
-          )}
-
-
-          </Section>
-        )}
-        {/* =================================================
-    MATCHES
-================================================= */}
-
-{activeTab === "matches" && (() => {
-  const selectedSportMatches = selectedMatchSport
-    ? matches.filter(
-        (match) =>
-          String(match.sport?.id) ===
-          String(selectedMatchSport)
-      )
-    : matches;
-
-  const filteredMatches = selectedMatchCategory
-    ? selectedSportMatches.filter(
-        (match) =>
-          String(match.category?.id) ===
-          String(selectedMatchCategory)
-      )
-    : selectedSportMatches;
-
-  const finalMatches =
-    matchStatusFilter === "ALL"
-      ? filteredMatches
-      : filteredMatches.filter(
-          (match) =>
-            match.status === matchStatusFilter
-        );
-
-  return (
-    <Section
-      title={`Matches (${finalMatches.length})`}
-    >
-      {/* FILTERS */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: "15px",
-          marginBottom: "25px",
-          padding: "18px",
-          background: "#111827",
-          borderRadius: "12px",
-        }}
-      >
-        {/* SPORT */}
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              color: "#facc15",
-              fontWeight: "600",
-            }}
-          >
-            SPORT
-          </label>
-
-          <select
-            value={selectedMatchSport}
-            onChange={(e) => {
-              setSelectedMatchSport(e.target.value);
-              setSelectedMatchCategory("");
-            }}
-            style={{
-              width: "100%",
-              padding: "10px",
-              borderRadius: "8px",
-              border: "1px solid #374151",
-              background: "#1f2937",
-              color: "white",
-            }}
-          >
-            <option value="">
-              All Sports
-            </option>
-
-            {sports.map((sport) => (
-              <option
-                key={sport.id}
-                value={sport.id}
-              >
-                {sport.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* CATEGORY */}
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              color: "#facc15",
-              fontWeight: "600",
-            }}
-          >
-            CATEGORY
-          </label>
-
-          <select
-            value={selectedMatchCategory}
-            onChange={(e) =>
-              setSelectedMatchCategory(
-                e.target.value
-              )
-            }
-            disabled={!selectedMatchSport}
-            style={{
-              width: "100%",
-              padding: "10px",
-              borderRadius: "8px",
-              border: "1px solid #374151",
-              background: selectedMatchSport
-                ? "#1f2937"
-                : "#374151",
-              color: "white",
-              opacity: selectedMatchSport
-                ? 1
-                : 0.6,
-            }}
-          >
-            <option value="">
-              All Categories
-            </option>
-
-            {[
-                ...new Map(
-                  selectedSportMatches
-                    .filter((match) => match.category)
-                    .map((match) => [
-                      match.category.id,
-                      match.category,
-                    ])
-                ).values(),
-              ].map((category) => (
-                <option
-                  key={category.id}
-                  value={category.id}
-                >
-                  {category.name}
-                </option>
-              ))}
-          </select>
-        </div>
-
-        {/* STATUS */}
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              color: "#facc15",
-              fontWeight: "600",
-            }}
-          >
-            STATUS
-          </label>
-
-          <select
-            value={matchStatusFilter}
-            onChange={(e) =>
-              setMatchStatusFilter(
-                e.target.value
-              )
-            }
-            style={{
-              width: "100%",
-              padding: "10px",
-              borderRadius: "8px",
-              border: "1px solid #374151",
-              background: "#1f2937",
-              color: "white",
-            }}
-          >
-            <option value="ALL">
-              All
-            </option>
-
-            <option value="UPCOMING">
-              Upcoming
-            </option>
-
-            <option value="LIVE">
-              Live
-            </option>
-
-            <option value="COMPLETED">
-              Completed
-            </option>
-          </select>
-        </div>
-      </div>
-
-      {/* MATCH LIST */}
-      {finalMatches.length === 0 ? (
-        <p
-          style={{
-            color: "#9ca3af",
-          }}
-        >
-          No matches found for the selected
-          filters.
-        </p>
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gap: "15px",
-          }}
-        >
-          {finalMatches.map((match) => (
-            <MatchCard
-              key={match.id}
-              match={match}
-              onStart={startMatch}
-              onScore={setSelectedMatch}
-              onComplete={openCompleteMatch}
-              onSchedule={scheduleMatch}
-            />
-          ))}
-        </div>
-      )}
-    </Section>
-  );
-})()}
-
-      {/* =================================================
-    WINNERS / RESULTS
-================================================= */}
-
-{activeTab === "results" && (() => {
-  // -------------------------------------------------
-  // FILTER RESULTS
-  // -------------------------------------------------
-
-  const filteredResults = results.filter((result) => {
-    const categoryId = result.category?.id;
-
-    // Find the sport which owns this category
-    const resultSport = sports.find((sport) =>
-      (sport.categories || []).some(
-        (category) =>
-          String(category.id) === String(categoryId)
-      )
-    );
-
-    const sportId = resultSport?.id;
-
-    const sportMatches =
-      selectedResultSport === "" ||
-      String(sportId) === String(selectedResultSport);
-
-    const categoryMatches =
-      selectedResultCategory === "" ||
-      String(categoryId) ===
-        String(selectedResultCategory);
-
-    return sportMatches && categoryMatches;
-  });
-
-  // -------------------------------------------------
-  // AVAILABLE CATEGORIES
-  // -------------------------------------------------
-
-  const selectedSportObject = sports.find(
-    (sport) =>
-      String(sport.id) ===
-      String(selectedResultSport)
-  );
-
-  const availableCategories =
-    selectedResultSport === ""
-      ? []
-      : selectedSportObject?.categories || [];
-
-  return (
-    <Section
-      title={`Winners / Results (${filteredResults.length})`}
-    >
-      {/* =================================================
-          FILTERS
-      ================================================= */}
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: "15px",
-          marginBottom: "25px",
-          padding: "18px",
-          background: "#111827",
-          borderRadius: "12px",
-        }}
-      >
-        {/* =================================================
-            SPORT FILTER
-        ================================================= */}
-
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              color: "#facc15",
-              fontWeight: "600",
-            }}
-          >
-            SPORT
-          </label>
-
-          <select
-            value={selectedResultSport}
-            onChange={(e) => {
-              setSelectedResultSport(e.target.value);
-              setSelectedResultCategory("");
-            }}
-            style={{
-              width: "100%",
-              padding: "10px",
-              borderRadius: "8px",
-              border: "1px solid #374151",
-              background: "#1f2937",
-              color: "white",
-            }}
-          >
-            <option value="">
-              All Sports
-            </option>
-
-            {sports.map((sport) => (
-              <option
-                key={sport.id}
-                value={sport.id}
-              >
-                {sport.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* =================================================
-            CATEGORY FILTER
-        ================================================= */}
-
-        <div>
-          <label
-            style={{
-              display: "block",
-              marginBottom: "7px",
-              color: "#facc15",
-              fontWeight: "600",
-            }}
-          >
-            CATEGORY
-          </label>
-
-          <select
-            value={selectedResultCategory}
-            onChange={(e) =>
-              setSelectedResultCategory(
-                e.target.value
-              )
-            }
-            disabled={!selectedResultSport}
-            style={{
-              width: "100%",
-              padding: "10px",
-              borderRadius: "8px",
-              border: "1px solid #374151",
-              background: selectedResultSport
-                ? "#1f2937"
-                : "#374151",
-              color: "white",
-              opacity: selectedResultSport
-                ? 1
-                : 0.6,
-            }}
-          >
-            <option value="">
-              All Categories
-            </option>
-
-            {availableCategories.map(
-              (category) => (
-                <option
-                  key={category.id}
-                  value={category.id}
-                >
-                  {category.name}
-                </option>
-              )
+              </>
             )}
-          </select>
-        </div>
-      </div>
+          </div>
+        )}
 
-      {/* =================================================
-          RESULTS
-      ================================================= */}
-
-      {resultsLoading ? (
-        <p
-          style={{
-            color: "#9ca3af",
-          }}
-        >
-          Loading results...
-        </p>
-      ) : filteredResults.length === 0 ? (
-        <p
-          style={{
-            color: "#9ca3af",
-          }}
-        >
-          No results found.
-        </p>
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gap: "15px",
-          }}
-        >
-          {filteredResults.map(
-            (result) => {
-              // Find sport for this result
-              const resultSport = sports.find(
-                (sport) =>
-                  (sport.categories || []).some(
-                    (category) =>
-                      String(category.id) ===
-                      String(result.category?.id)
-                  )
-              );
-
-              return (
-                <div
-                  key={result.id}
-                  style={{
-                    padding: "18px",
-                    borderRadius: "12px",
-                    background: "#111827",
-                    border:
-                      "1px solid #374151",
-                  }}
-                >
-                  {/* =================================================
-                      HEADER
-                  ================================================= */}
-
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent:
-                        "space-between",
-                      alignItems: "center",
-                      marginBottom: "12px",
-                      flexWrap: "wrap",
-                      gap: "10px",
-                    }}
-                  >
-                    <strong
-                      style={{
-                        color: "white",
-                        fontSize: "17px",
-                      }}
-                    >
-                      {resultSport?.name ||
-                        result.category?.sport
-                          ?.name ||
-                        "Sport"}
-                    </strong>
-
-                    <span
-                      style={{
-                        color: "#facc15",
-                        fontWeight: "600",
-                      }}
-                    >
-                      {result.category?.name ||
-                        "Category"}
-                    </span>
-                  </div>
-
-                  {/* =================================================
-                      RESULT DETAILS
-                  ================================================= */}
-
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        "repeat(auto-fit, minmax(180px, 1fr))",
-                      gap: "10px",
-                    }}
-                  >
-                    {/* POSITION */}
-
-                    <div>
-                      <span
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                        }}
-                      >
-                        POSITION
-                      </span>
-
-                      <div
-                        style={{
-                          color: "white",
-                          fontWeight: "700",
-                          fontSize: "18px",
-                        }}
-                      >
-                        {result.position === 1
-                          ? "🥇 1st"
-                          : result.position === 2
-                          ? "🥈 2nd"
-                          : result.position === 3
-                          ? "🥉 3rd"
-                          : `${result.position}th`}
-                      </div>
-                    </div>
-
-                    {/* ENTRY */}
-
-                    <div>
-                      <span
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                        }}
-                      >
-                        ENTRY
-                      </span>
-
-                      <div
-                        style={{
-                          color: "white",
-                          fontWeight: "600",
-                        }}
-                      >
-                        {result.entry?.name ||
-                          `Entry #${result.entryId}`}
-                      </div>
-                    </div>
-
-                    {/* DEPARTMENT */}
-
-                    <div>
-                      <span
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                        }}
-                      >
-                        DEPARTMENT
-                      </span>
-
-                      <div
-                        style={{
-                          color: "white",
-                          fontWeight: "600",
-                        }}
-                      >
-                        {result.entry?.department
-                          ?.name || "-"}
-                      </div>
-                    </div>
-
-                    {/* POINTS */}
-
-                    <div>
-                      <span
-                        style={{
-                          color: "#9ca3af",
-                          fontSize: "13px",
-                        }}
-                      >
-                        POINTS
-                      </span>
-
-                      <div
-                        style={{
-                          color: "#facc15",
-                          fontWeight: "700",
-                          fontSize: "18px",
-                        }}
-                      >
-                        {result.pointsAwarded ?? 0}
-                      </div>
-                    </div>
-                  </div>
+        {/* =====================================================
+            TAB 4: RESULTS & POINTS
+            ===================================================== */}
+        {activeTab === "results" && (
+          <div>
+            {/* Top Leaderboard Card */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">Championship Department Rankings</h2>
+                  <p className="sports-card-subtitle">
+                    Automated points tally combining competition medals and authorized adjustments
+                  </p>
                 </div>
-              );
-            }
-          )}
-        </div>
-      )}
-    </Section>
-  );
-})()}
-        {/* =================================================
-            POINT TABLE
-        ================================================= */}
-
-        {activeTab === "points" && (
-          <Section title="Point Table">
-            {pointTable.length === 0 ? (
-              <p
-                style={{
-                  color: "#9ca3af",
-                }}
-              >
-                No point table data
-                found.
-              </p>
-            ) : (
-              <div
-                style={{
-                  overflowX: "auto",
-                }}
-              >
-                <table
-                  style={{
-                    width: "100%",
-                    borderCollapse:
-                      "collapse",
-                  }}
+                <button
+                  onClick={handleRecalculatePoints}
+                  className="sports-btn sports-btn-secondary sports-btn-sm"
+                  title="Recalculate all department points from verified results"
                 >
+                  ↻ Recalculate Points
+                </button>
+              </div>
+
+              <div className="sports-table-container">
+                <table className="sports-table">
                   <thead>
                     <tr>
-                      <th style={thStyle}>
-                        #
-                      </th>
-
-                      <th style={thStyle}>
-                        Department
-                      </th>
-
-                      <th style={thStyle}>
-                        Points
-                      </th>
+                      <th>Rank</th>
+                      <th>Department</th>
+                      <th>Competition Pts</th>
+                      <th>Manual Adj.</th>
+                      <th>Gold 🥇</th>
+                      <th>Silver 🥈</th>
+                      <th>Bronze 🥉</th>
+                      <th>Total Points</th>
+                      <th style={{ textAlign: "right" }}>Source</th>
                     </tr>
                   </thead>
-
                   <tbody>
-                    {pointTable.map(
-                      (
-                        row,
-                        index
-                      ) => (
-                        <tr
-                          key={
-                            row.id ||
-                            index
-                          }
+                    {pointTable.map((dept, idx) => (
+                      <tr key={dept.id || idx}>
+                        <td>
+                          <strong>#{dept.rank || idx + 1}</strong>
+                        </td>
+                        <td>
+                          <strong style={{ fontSize: "1rem" }}>
+                            {dept.department?.name || `Department #${dept.departmentId}`}
+                          </strong>
+                        </td>
+                        <td>{dept.competitionPoints ?? dept.totalPoints ?? 0} pts</td>
+                        <td
+                          style={{
+                            color:
+                              (dept.manualPoints || 0) > 0
+                                ? "#34d399"
+                                : (dept.manualPoints || 0) < 0
+                                ? "#f87171"
+                                : "#9ca3af",
+                          }}
                         >
-                          <td style={tdStyle}>
-                            {index + 1}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {row
-                              .department
-                              ?.name ||
-                              row.departmentName ||
-                              row.name ||
-                              "-"}
-                          </td>
-
-                          <td style={tdStyle}>
-                            {row.points ??
-                              row.totalPoints ??
-                              0}
-                          </td>
-                        </tr>
-                      )
+                          {(dept.manualPoints || 0) > 0 ? `+${dept.manualPoints}` : dept.manualPoints || 0} pts
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-gold">{dept.gold || 0}</span>
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-silver">{dept.silver || 0}</span>
+                        </td>
+                        <td>
+                          <span className="sports-badge badge-bronze">{dept.bronze || 0}</span>
+                        </td>
+                        <td>
+                          <strong style={{ fontSize: "1.15rem", color: "#f87171" }}>
+                            {dept.totalPoints || 0} pts
+                          </strong>
+                        </td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            onClick={() => handleOpenBreakdown(dept)}
+                            className="sports-btn sports-btn-outline sports-btn-sm"
+                          >
+                            🔍 Breakdown
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {pointTable.length === 0 && (
+                      <tr>
+                        <td colSpan="9" className="sports-empty-state">
+                          No department points recorded yet. Complete tournament matches or declare podium
+                          results to award championship points!
+                        </td>
+                      </tr>
                     )}
                   </tbody>
                 </table>
               </div>
-            )}
-          </Section>
-        )}
+            </div>
 
-        {/* =================================================
-            SCORE MODAL
-        ================================================= */}
-
-        {selectedMatch && (
-          <div
-            style={modalOverlay}
-          >
-            <div
-              style={modalBox}
-            >
-              <h2>
-                Update Score
-              </h2>
-
-              <p
-                style={{
-                  color: "#9ca3af",
-                }}
-              >
-                Match #
-                {
-                  selectedMatch.id
-                }
-              </p>
-
-              <div
-                style={{
-                  marginBottom:
-                    "20px",
-                  color: "#fff",
-                }}
-              >
-                <strong>
-                  {getEntryName(
-                    selectedMatch.entryA,
-                    selectedMatch.entryAId,
-                    "Entry A"
-                  )}
-                </strong>
-
-                {" VS "}
-
-                <strong>
-                  {getEntryName(
-                    selectedMatch.entryB,
-                    selectedMatch.entryBId,
-                    "Entry B"
-                  )}
-                </strong>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    "1fr 1fr",
-                  gap: "15px",
-                  margin:
-                    "25px 0",
-                }}
-              >
+            {/* Sport-wise Final Results Table */}
+            <div className="sports-card">
+              <div className="sports-card-header">
                 <div>
-                  <label>
-                    Score A
-                  </label>
-
-                  <input
-                    type="number"
-                    value={scoreA}
-                    onChange={(e) =>
-                      setScoreA(
-                        e.target
-                          .value
-                      )
-                    }
-                    style={
-                      inputStyle
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label>
-                    Score B
-                  </label>
-
-                  <input
-                    type="number"
-                    value={scoreB}
-                    onChange={(e) =>
-                      setScoreB(
-                        e.target
-                          .value
-                      )
-                    }
-                    style={
-                      inputStyle
-                    }
-                  />
+                  <h2 className="sports-card-title">🏅 Sport-wise Podiums & Final Results</h2>
+                  <p className="sports-card-subtitle">
+                    Official Gold, Silver, and Bronze winners declared across competitions
+                  </p>
                 </div>
               </div>
 
-              <div
-                style={{
-                  display:
-                    "flex",
-                  gap: "10px",
-                }}
-              >
-                <button
-                  onClick={() => {
-                    setSelectedMatch(
-                      null
-                    );
-                    setScoreA("");
-                    setScoreB("");
-                  }}
-                  style={
-                    secondaryButton
-                  }
-                >
-                  CANCEL
-                </button>
-
-                <button
-                  onClick={
-                    updateScore
-                  }
-                  style={
-                    primaryButton
-                  }
-                >
-                  UPDATE SCORE
-                </button>
+              <div className="sports-table-container">
+                <table className="sports-table">
+                  <thead>
+                    <tr>
+                      <th>Sport</th>
+                      <th>Category</th>
+                      <th>Gold 🥇</th>
+                      <th>Silver 🥈</th>
+                      <th>Bronze 🥉</th>
+                      <th>Year</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {results.map((res) => (
+                      <tr key={res.id}>
+                        <td>
+                          <strong>{res.category?.sport?.name || res.sport?.name || "Sport"}</strong>
+                        </td>
+                        <td>{res.category?.name || "Category"}</td>
+                        <td>
+                          <strong style={{ color: "#fbbf24" }}>
+                            {getEntryName(res.firstEntry, res.firstEntryId)}
+                          </strong>
+                          <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                            {getEntryDept(res.firstEntry)}
+                          </div>
+                        </td>
+                        <td>
+                          <strong style={{ color: "#e5e7eb" }}>
+                            {getEntryName(res.secondEntry, res.secondEntryId)}
+                          </strong>
+                          <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                            {getEntryDept(res.secondEntry)}
+                          </div>
+                        </td>
+                        <td>
+                          <strong style={{ color: "#f59e0b" }}>
+                            {getEntryName(res.thirdEntry, res.thirdEntryId)}
+                          </strong>
+                          <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
+                            {getEntryDept(res.thirdEntry)}
+                          </div>
+                        </td>
+                        <td>{res.year || "2026-27"}</td>
+                      </tr>
+                    ))}
+                    {results.length === 0 && (
+                      <tr>
+                        <td colSpan="6" className="sports-empty-state">
+                          No final competition results declared yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* =================================================
-            COMPLETE MATCH MODAL
-        ================================================= */}
-
-        {completeMatchData && (
-          <div
-            style={
-              modalOverlay
-            }
-          >
-            <div
-              style={modalBox}
-            >
-              <div
-                style={{
-                  fontSize:
-                    "12px",
-                  color:
-                    "#facc15",
-                  fontWeight:
-                    "800",
-                  letterSpacing:
-                    "1px",
-                }}
-              >
-                MATCH #
-                {
-                  completeMatchData.id
-                }
+            {/* Athletics & Direct Podium Submission Form */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">🏃 Direct Podium Submission (Athletics & Track)</h2>
+                  <p className="sports-card-subtitle">
+                    Declare official Gold, Silver, and Bronze winners for track and field events
+                  </p>
+                </div>
               </div>
 
-              <h2
-                style={{
-                  marginTop:
-                    "8px",
-                }}
-              >
-                Complete Match
-              </h2>
+              <form onSubmit={handleSubmitAthleticsPodium}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px", marginBottom: "16px" }}>
+                  <div>
+                    <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                      Select Sport:
+                    </label>
+                    <select
+                      className="sports-select"
+                      style={{ width: "100%" }}
+                      value={athleticsSportId}
+                      onChange={(e) => {
+                        setAthleticsSportId(e.target.value);
+                        setAthleticsCategoryId("");
+                      }}
+                    >
+                      <option value="">-- Select Sport --</option>
+                      {sports.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <p
-                style={{
-                  color:
-                    "#9ca3af",
-                }}
-              >
-                Select the winner
-                before recording
-                the result.
-              </p>
-
-              <div
-                style={{
-                  background:
-                    "#080b14",
-                  border:
-                    "1px solid #263044",
-                  padding:
-                    "18px",
-                  margin:
-                    "20px 0",
-                }}
-              >
-                <div
-                  style={{
-                    marginBottom:
-                      "12px",
-                  }}
-                >
-                  <strong>
-                    {getEntryName(
-                      completeMatchData.entryA,
-                      completeMatchData.entryAId,
-                      "Entry A"
-                    )}
-                  </strong>
-
-                  <span
-                    style={{
-                      margin:
-                        "0 12px",
-                      color:
-                        "#6b7280",
-                    }}
-                  >
-                    VS
-                  </span>
-
-                  <strong>
-                    {getEntryName(
-                      completeMatchData.entryB,
-                      completeMatchData.entryBId,
-                      "Entry B"
-                    )}
-                  </strong>
+                  <div>
+                    <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                      Select Category:
+                    </label>
+                    <select
+                      className="sports-select"
+                      style={{ width: "100%" }}
+                      value={athleticsCategoryId}
+                      onChange={(e) => setAthleticsCategoryId(e.target.value)}
+                    >
+                      <option value="">-- Select Category --</option>
+                      {(
+                        sports.find((s) => String(s.id) === String(athleticsSportId))?.categories || []
+                      ).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                {(completeMatchData.score ||
-                  completeMatchData.scoreA !==
-                    undefined ||
-                  completeMatchData.scoreB !==
-                    undefined) && (
-                  <div
-                    style={{
-                      color:
-                        "#9ca3af",
-                      fontSize:
-                        "14px",
-                    }}
-                  >
-                    Score:{" "}
-                    {completeMatchData
-                      .score
-                      ?.scoreA ??
-                      completeMatchData.scoreA ??
-                      "-"}{" "}
-                    -{" "}
-                    {completeMatchData
-                      .score
-                      ?.scoreB ??
-                      completeMatchData.scoreB ??
-                      "-"}
+                {athleticsCategoryId && (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px", marginBottom: "20px" }}>
+                    <div>
+                      <label className="sports-label" style={{ display: "block", marginBottom: "6px", color: "#fbbf24" }}>
+                        🥇 Gold Position (1st):
+                      </label>
+                      <select
+                        className="sports-select"
+                        style={{ width: "100%" }}
+                        value={athleticsGoldId}
+                        onChange={(e) => setAthleticsGoldId(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Select Participant --</option>
+                        {entries
+                          .filter((e) => String(e.categoryId || e.category?.id) === String(athleticsCategoryId))
+                          .map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                              {getEntryName(entry, entry.id)} ({getEntryDept(entry)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="sports-label" style={{ display: "block", marginBottom: "6px", color: "#e5e7eb" }}>
+                        🥈 Silver Position (2nd):
+                      </label>
+                      <select
+                        className="sports-select"
+                        style={{ width: "100%" }}
+                        value={athleticsSilverId}
+                        onChange={(e) => setAthleticsSilverId(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Select Participant --</option>
+                        {entries
+                          .filter((e) => String(e.categoryId || e.category?.id) === String(athleticsCategoryId))
+                          .map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                              {getEntryName(entry, entry.id)} ({getEntryDept(entry)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="sports-label" style={{ display: "block", marginBottom: "6px", color: "#f59e0b" }}>
+                        🥉 Bronze Position (3rd):
+                      </label>
+                      <select
+                        className="sports-select"
+                        style={{ width: "100%" }}
+                        value={athleticsBronzeId}
+                        onChange={(e) => setAthleticsBronzeId(e.target.value)}
+                        required
+                      >
+                        <option value="">-- Select Participant --</option>
+                        {entries
+                          .filter((e) => String(e.categoryId || e.category?.id) === String(athleticsCategoryId))
+                          .map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                              {getEntryName(entry, entry.id)} ({getEntryDept(entry)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
                   </div>
                 )}
+
+                <button
+                  type="submit"
+                  className="sports-btn sports-btn-primary"
+                  disabled={athleticsSubmitting || !athleticsCategoryId}
+                >
+                  {athleticsSubmitting ? "Submitting..." : "Submit Podium Results & Award Points"}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* =====================================================
+            TAB 5: SETTINGS (MANUAL ADJUSTMENTS & AUDIT LOGS)
+            ===================================================== */}
+        {activeTab === "settings" && (
+          <div>
+            {/* Manual Point Adjustment Card */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">⚖️ Manual Department Point Adjustment</h2>
+                  <p className="sports-card-subtitle">
+                    Apply authorized penalties or bonus points with mandatory audit rationale
+                  </p>
+                </div>
               </div>
 
-              <label
-                style={{
-                  display:
-                    "block",
-                  marginBottom:
-                    "8px",
-                  fontWeight:
-                    "700",
-                }}
-              >
-                Winner
-              </label>
+              <form onSubmit={handleApplyPointAdjustment}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "16px", marginBottom: "16px" }}>
+                  <div>
+                    <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                      Department:
+                    </label>
+                    <select
+                      className="sports-select"
+                      style={{ width: "100%" }}
+                      value={adjustDeptId}
+                      onChange={(e) => setAdjustDeptId(e.target.value)}
+                      required
+                    >
+                      <option value="">-- Select Department --</option>
+                      {departments.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <select
-                value={
-                  winnerEntryId
-                }
-                onChange={(e) =>
-                  setWinnerEntryId(
-                    e.target.value
-                  )
-                }
-                style={{
-                  width:
-                    "100%",
-                  boxSizing:
-                    "border-box",
-                  padding:
-                    "13px",
-                  background:
-                    "#080b14",
-                  color:
-                    "#fff",
-                  border:
-                    "1px solid #374151",
-                  marginBottom:
-                    "20px",
-                }}
-              >
-                <option value="">
-                  Select winner
-                </option>
+                  <div>
+                    <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                      Points Delta (+/-):
+                    </label>
+                    <input
+                      type="number"
+                      className="sports-input"
+                      style={{ width: "100%", boxSizing: "border-box" }}
+                      value={adjustDelta}
+                      onChange={(e) => setAdjustDelta(e.target.value)}
+                      placeholder="e.g. +5 or -2"
+                      required
+                    />
+                  </div>
 
-                {completeMatchData.entryAId && (
-                  <option
-                    value={
-                      completeMatchData.entryAId
-                    }
-                  >
-                    {getEntryName(
-                      completeMatchData.entryA,
-                      completeMatchData.entryAId,
-                      "Entry A"
-                    )}
-                  </option>
-                )}
-
-                {completeMatchData.entryBId && (
-                  <option
-                    value={
-                      completeMatchData.entryBId
-                    }
-                  >
-                    {getEntryName(
-                      completeMatchData.entryB,
-                      completeMatchData.entryBId,
-                      "Entry B"
-                    )}
-                  </option>
-                )}
-              </select>
-
-              <div
-                style={{
-                  display:
-                    "flex",
-                  gap: "10px",
-                }}
-              >
-                <button
-                  onClick={() => {
-                    setCompleteMatchData(
-                      null
-                    );
-                    setWinnerEntryId(
-                      ""
-                    );
-                  }}
-                  style={
-                    secondaryButton
-                  }
-                >
-                  CANCEL
-                </button>
+                  <div>
+                    <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                      Mandatory Recorded Reason:
+                    </label>
+                    <input
+                      type="text"
+                      className="sports-input"
+                      style={{ width: "100%", boxSizing: "border-box" }}
+                      value={adjustReason}
+                      onChange={(e) => setAdjustReason(e.target.value)}
+                      placeholder="e.g. Disciplinary penalty or Fair Play bonus"
+                      required
+                    />
+                  </div>
+                </div>
 
                 <button
-                  onClick={
-                    completeMatch
-                  }
-                  style={
-                    primaryButton
-                  }
+                  type="submit"
+                  className="sports-btn sports-btn-primary"
+                  disabled={adjustLoading}
                 >
-                  COMPLETE MATCH
+                  {adjustLoading ? "Recording..." : "Apply Adjustment to Ledger"}
                 </button>
+              </form>
+            </div>
+
+            {/* Audit Log Table */}
+            <div className="sports-card">
+              <div className="sports-card-header">
+                <div>
+                  <h2 className="sports-card-title">📜 Security Audit Log</h2>
+                  <p className="sports-card-subtitle">
+                    Immutable administrative action history for transparency and fairness
+                  </p>
+                </div>
+
+                <div className="sports-toolbar-group">
+                  <label className="sports-label">Action Filter:</label>
+                  <select
+                    className="sports-select sports-btn-sm"
+                    value={auditFilter}
+                    onChange={(e) => setAuditFilter(e.target.value)}
+                  >
+                    <option value="ALL">All Actions</option>
+                    <option value="CATEGORY_RESET">CATEGORY_RESET</option>
+                    <option value="POINT_ADJUSTMENT">POINT_ADJUSTMENT</option>
+                    <option value="REGISTRATION_OPEN">REGISTRATION_OPEN</option>
+                    <option value="REGISTRATION_CLOSE">REGISTRATION_CLOSE</option>
+                    <option value="PODIUM_DECLARED">PODIUM_DECLARED</option>
+                  </select>
+                  <button
+                    onClick={fetchAuditLogs}
+                    className="sports-btn sports-btn-secondary sports-btn-sm"
+                  >
+                    ↻ Refresh Logs
+                  </button>
+                </div>
+              </div>
+
+              {auditLoading ? (
+                <div style={{ padding: "30px", textAlign: "center", color: "#9ca3af" }}>
+                  Loading security audit logs...
+                </div>
+              ) : (
+                <div className="sports-table-container">
+                  <table className="sports-table">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Admin</th>
+                        <th>Action</th>
+                        <th>Category / Entity</th>
+                        <th>Reason / Details</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {auditLogs
+                        .filter((log) => auditFilter === "ALL" || log.action === auditFilter)
+                        .map((log) => (
+                          <tr key={log.id}>
+                            <td style={{ whiteSpace: "nowrap", fontSize: "0.8rem", color: "#9ca3af" }}>
+                              {new Date(log.createdAt).toLocaleString("en-IN")}
+                            </td>
+                            <td>
+                              <span className="sports-badge badge-upcoming">{log.adminUser}</span>
+                            </td>
+                            <td>
+                              <strong
+                                style={{
+                                  color: log.action.includes("RESET")
+                                    ? "#f87171"
+                                    : log.action.includes("ADJUST")
+                                    ? "#fbbf24"
+                                    : "#60a5fa",
+                                }}
+                              >
+                                {log.action}
+                              </strong>
+                            </td>
+                            <td>{log.category || log.entityType || "System"}</td>
+                            <td>{log.reason || "Administrative action executed"}</td>
+                          </tr>
+                        ))}
+                      {auditLogs.length === 0 && (
+                        <tr>
+                          <td colSpan="5" className="sports-empty-state">
+                            No audit logs recorded yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* System Info */}
+            <div className="sports-card">
+              <h2 className="sports-card-title">ℹ️ System Status & Security</h2>
+              <div style={{ fontSize: "0.875rem", color: "#9ca3af", marginTop: "8px", lineHeight: "1.6" }}>
+                <div>
+                  • Active Session Role: <strong>{adminRole}</strong>
+                </div>
+                <div>
+                  • Database Engine: <strong>PostgreSQL via Prisma ORM (Port 5432)</strong>
+                </div>
+                <div>
+                  • Security Model: <strong>Token-based Authorization with Audit Trail Logging</strong>
+                </div>
               </div>
             </div>
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-// ======================================================
-// REGISTRATION STATUS HELPER
-// ======================================================
-
-function getRegistrationStatus(item) {
-  if (!item) return "CLOSED";
-
-  const status =
-    item.registrationStatus ||
-    item.category
-      ?.registrationStatus ||
-    "CLOSED";
-
-  const ends =
-    item.registrationEnds ||
-    item.category?.registrationEnds;
-
-  if (status === "CLOSED") {
-    return "CLOSED";
-  }
-
-  if (
-    ends &&
-    new Date(ends).getTime() <=
-      Date.now()
-  ) {
-    return "CLOSED";
-  }
-
-  if (status !== "OPEN") {
-    return "CLOSED";
-  }
-
-  if (ends) {
-    const remaining =
-      new Date(ends).getTime() -
-      Date.now();
-
-    if (
-      remaining <=
-      24 * 60 * 60 * 1000
-    ) {
-      return "CLOSING_SOON";
-    }
-  }
-
-  return "OPEN";
-}
-
-// ======================================================
-// CATEGORY NAME HELPER
-// ======================================================
-
-function selectedCategoryObjectName(
-  categories,
-  categoryId
-) {
-  const category = categories.find(
-    (item) =>
-      String(item.id) ===
-      String(categoryId)
-  );
-
-  return (
-    category?.name ||
-    "Selected Category"
-  );
-}
-
-// ======================================================
-// DATE FORMAT
-// ======================================================
-
-function formatDate(date) {
-  if (!date) return "-";
-
-  const parsed = new Date(date);
-
-  if (
-    Number.isNaN(
-      parsed.getTime()
-    )
-  ) {
-    return "-";
-  }
-
-  return parsed.toLocaleString(
-    "en-IN",
-    {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }
-  );
-}
-
-// ======================================================
-// STAT CARD
-// ======================================================
-
-function StatCard({
-  icon,
-  value,
-  label,
-}) {
-  return (
-    <div
-      style={{
-        background: "#111827",
-        border:
-          "1px solid #263044",
-        padding: "22px",
-      }}
-    >
-      <div
-        style={{
-          fontSize: "28px",
-        }}
-      >
-        {icon}
-      </div>
-
-      <div
-        style={{
-          fontSize: "30px",
-          fontWeight: "900",
-          marginTop: "8px",
-        }}
-      >
-        {value}
-      </div>
-
-      <div
-        style={{
-          color: "#9ca3af",
-        }}
-      >
-        {label}
-      </div>
-    </div>
-  );
-}
-
-// ======================================================
-// DRAW INFO CARD
-// ======================================================
-
-function DrawInfoCard({
-  label,
-  value,
-}) {
-  const isClosed =
-    value === "CLOSED";
-
-  const isOpen =
-    value === "OPEN" ||
-    value === "CLOSING_SOON";
-
-  return (
-    <div
-      style={{
-        background: "#111827",
-        border:
-          "1px solid #263044",
-        padding: "18px",
-      }}
-    >
-      <div
-        style={{
-          color: "#9ca3af",
-          fontSize: "12px",
-          fontWeight: "800",
-          letterSpacing: "1px",
-          marginBottom: "8px",
-        }}
-      >
-        {label}
-      </div>
-
-      <div
-        style={{
-          color:
-            isClosed
-              ? "#86efac"
-              : isOpen
-              ? "#fde68a"
-              : "#fff",
-          fontWeight: "900",
-          fontSize: "18px",
-        }}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-// ======================================================
-// DRAW STATUS BADGE
-// ======================================================
-
-function DrawStatusBadge({
-  status,
-}) {
-  let background = "#351519";
-  let color = "#fca5a5";
-  let label =
-    status || "NOT CREATED";
-
-  if (status === "DRAFT") {
-    background = "#3b2f08";
-    color = "#fde68a";
-    label = "DRAFT";
-  }
-
-  if (status === "GENERATED") {
-    background = "#12351f";
-    color = "#86efac";
-    label = "GENERATED";
-  }
-
-  if (status === "LOCKED") {
-    background = "#172554";
-    color = "#93c5fd";
-    label = "LOCKED";
-  }
-
-  return (
-    <span
-      style={{
-        display: "inline-block",
-        padding: "8px 13px",
-        background,
-        color,
-        border:
-          "1px solid currentColor",
-        fontSize: "12px",
-        fontWeight: "900",
-        letterSpacing: "1px",
-      }}
-    >
-      {label}
-    </span>
-  );
-}
-
-// ======================================================
-// BRACKET MATCH
-// ======================================================
-
-function BracketMatch({
-  match,
-
-}) {
-  const entryAName =
-    getEntryName(
-      match.entryA,
-      match.entryAId,
-      "BYE"
-    );
-
-  const entryBName =
-    getEntryName(
-      match.entryB,
-      match.entryBId,
-      "BYE"
-    );
-
-  const winnerId =
-    match.winnerEntryId ||
-    match.winnerEntry?.id;
-
-  const scoreA =
-    match.score?.scoreA ??
-    match.scoreA ??
-    null;
-
-  const scoreB =
-    match.score?.scoreB ??
-    match.scoreB ??
-    null;
-
-  const status =
-    match.status ||
-    "SCHEDULED";
-
-  return (
-    <div
-      style={{
-        background: "#111827",
-        border:
-          "1px solid #263044",
-        padding: "12px",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent:
-            "space-between",
-          alignItems: "center",
-          marginBottom: "10px",
-          color: "#6b7280",
-          fontSize: "11px",
-        }}
-      >
-        <span>
-          MATCH #{match.id}
-        </span>
-
-        <span
-          style={{
-            color:
-              status ===
-              "COMPLETED"
-                ? "#86efac"
-                : status ===
-                  "LIVE"
-                ? "#f87171"
-                : "#facc15",
-            fontWeight: "800",
-          }}
-        >
-          {status}
-        </span>
-      </div>
-
-      <BracketEntry
-        name={entryAName}
-        score={scoreA}
-        isWinner={
-          String(winnerId) ===
-          String(match.entryAId)
-        }
-      />
-
-      <div
-        style={{
-          textAlign: "center",
-          color: "#6b7280",
-          fontSize: "11px",
-          padding: "5px 0",
-          fontWeight: "800",
-        }}
-      >
-        VS
-      </div>
-
-      <BracketEntry
-        name={entryBName}
-        score={scoreB}
-        isWinner={
-          String(winnerId) ===
-          String(match.entryBId)
-        }
-      />
-
-      {match.nextMatchId && (
-        <div
-          style={{
-            marginTop: "10px",
-            paddingTop: "8px",
-            borderTop:
-              "1px solid #263044",
-            color: "#6b7280",
-            fontSize: "10px",
-          }}
-        >
-          Advances to Match #
-          {match.nextMatchId}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ======================================================
-// BRACKET ENTRY
-// ======================================================
-
-function BracketEntry({
-  name,
-  score,
-  isWinner,
-}) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent:
-          "space-between",
-        alignItems: "center",
-        gap: "10px",
-        padding: "9px 10px",
-        background:
-          isWinner
-            ? "#12351f"
-            : "#080b14",
-        border:
-          isWinner
-            ? "1px solid #26733c"
-            : "1px solid #263044",
-      }}
-    >
-      <span
-        style={{
-          fontWeight:
-            isWinner
-              ? "900"
-              : "600",
-          color:
-            name === "BYE"
-              ? "#6b7280"
-              : "#fff",
-        }}
-      >
-        {name}
-      </span>
-
-      {score !== null &&
-        score !== undefined && (
-          <strong>
-            {score}
-          </strong>
-        )}
-    </div>
-  );
-}
-
-// ======================================================
-// SECTION
-// ======================================================
-
-function Section({
-  title,
-  children,
-}) {
-  return (
-    <section
-      style={{
-        background: "#0f172a",
-        border:
-          "1px solid #263044",
-        padding: "25px",
-      }}
-    >
-      <h2
-        style={{
-          marginTop: 0,
-        }}
-      >
-        {title}
-      </h2>
-
-      {children}
-    </section>
-  );
-}
-
-// ======================================================
-// STATUS BADGE
-// ======================================================
-
-function StatusBadge({
-  status,
-}) {
-  let background = "#351519";
-  let color = "#fca5a5";
-  let label = "CLOSED";
-
-  if (status === "OPEN") {
-    background = "#12351f";
-    color = "#86efac";
-    label = "OPEN";
-  }
-
-  if (
-    status ===
-    "CLOSING_SOON"
-  ) {
-    background = "#3b2f08";
-    color = "#fde68a";
-    label =
-      "CLOSING SOON";
-  }
-
-  return (
-    <div
-      style={{
-        display:
-          "inline-block",
-        padding:
-          "8px 13px",
-        background,
-        color,
-        border:
-          "1px solid currentColor",
-        fontSize:
-          "12px",
-        fontWeight:
-          "900",
-        letterSpacing:
-          "1px",
-      }}
-    >
-      {label}
-    </div>
-  );
-}
-
-
-// ======================================================
-// MATCH CARD
-// ======================================================
-
-function MatchCard({
-  match,
-  onStart,
-  onScore,
-  onComplete,
-  onSchedule,
-}) {
-  const status =
-    match.status ||
-    "SCHEDULED";
-
-  const isBronzeMatch =
-  match.matchNumber === "Bronze Match";
-
-const roundName = isBronzeMatch
-  ? "🥉 Bronze Match"
-  : match.round?.name ||
-    match.roundName ||
-    (match.round?.roundNo
-      ? `Round ${match.round.roundNo}`
-      : "Match");
-
-  const entryAName =
-  getEntryName(
-    match.entryA,
-    match.entryAId,
-    isBronzeMatch
-      ? "Waiting for Semi Final"
-      : "Waiting for previous match"
-  );
-
-const entryBName =
-  getEntryName(
-    match.entryB,
-    match.entryBId,
-    isBronzeMatch
-      ? "Waiting for Semi Final"
-      : "Waiting for previous match"
-  );
-
-  const scoreA =
-    match.score?.scoreA ??
-    match.scoreA ??
-    null;
-
-  const scoreB =
-    match.score?.scoreB ??
-    match.scoreB ??
-    null;
-
-    const [showSchedule, setShowSchedule] =
-  useState(false);
-
-const [scheduledAt, setScheduledAt] =
-  useState(
-    match.scheduledAt
-      ? new Date(match.scheduledAt)
-          .toISOString()
-          .slice(0, 16)
-      : ""
-  );
-
-const [venue, setVenue] =
-  useState(match.venue || "");
-
-const [savingSchedule, setSavingSchedule] =
-  useState(false);
-  
-
-  const saveSchedule = async () => {
-    if (!scheduledAt) {
-      alert(
-        "Please select date and time."
-      );
-      return;
-    }
-
-    setSavingSchedule(true);
-
-    try {
-      await onSchedule(
-        match.id,
-        scheduledAt,
-        venue
-      );
-
-      setShowSchedule(false);
-    } catch (error) {
-      console.error(
-        "Schedule error:",
-        error
-      );
-    } finally {
-      setSavingSchedule(false);
-    }
-  };
-
-  const clearSchedule = async () => {
-    const confirmed =
-      window.confirm(
-        "Clear the scheduled date, time and venue for this match?"
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setSavingSchedule(true);
-
-    try {
-      await onSchedule(
-        match.id,
-        null,
-        null
-      );
-
-      setScheduledAt("");
-      setVenue("");
-      setShowSchedule(false);
-    } catch (error) {
-      console.error(
-        "Clear schedule error:",
-        error
-      );
-    } finally {
-      setSavingSchedule(false);
-    }
-  };
-
-  return (
-    <div
-      style={{
-        padding: "20px",
-        background: "#111827",
-        border:
-          "1px solid #263044",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent:
-            "space-between",
-          gap: "15px",
-          flexWrap: "wrap",
-        }}
-      >
-        <div>
-          <div
-            style={{
-              fontSize: "12px",
-              color: "#facc15",
-              fontWeight: "800",
-              letterSpacing: "1px",
-            }}
-          >
-            MATCH #{match.id}
-          </div>
-
-          <h3
-            style={{
-              margin: "8px 0",
-              fontSize: "20px",
-            }}
-          >
-            {entryAName}
-            {" VS "}
-            {entryBName}
-          </h3>
-
-          <div
-            style={{
-              color: "#9ca3af",
-              fontSize: "14px",
-            }}
-          >
-            {roundName}
-          </div>
-        </div>
-
-        <div>
-          <strong
-            style={{
-              color:
-                status === "LIVE"
-                  ? "#f87171"
-                  : status === "COMPLETED"
-                  ? "#86efac"
-                  : "#facc15",
-            }}
-          >
-            {status}
-          </strong>
-        </div>
-      </div>
-
-      {/* ================================================== */}
-      {/* SCHEDULE INFORMATION */}
-      {/* ================================================== */}
-
-      <div
-        style={{
-          marginTop: "18px",
-          padding: "14px",
-          background: "#080b14",
-          border:
-            "1px solid #263044",
-          display: "flex",
-          gap: "25px",
-          flexWrap: "wrap",
-        }}
-      >
-        <div>
-          <div
-            style={{
-              color: "#6b7280",
-              fontSize: "11px",
-              fontWeight: "700",
-            }}
-          >
-            SCHEDULE
-          </div>
-
-          <div
-            style={{
-              marginTop: "4px",
-              color: match.scheduledAt
-                ? "#e5e7eb"
-                : "#6b7280",
-              fontWeight: "600",
-            }}
-          >
-            {match.scheduledAt
-              ? new Date(
-                  match.scheduledAt
-                ).toLocaleString(
-                  "en-IN"
-                )
-              : "Not scheduled"}
-          </div>
-        </div>
-
-        <div>
-          <div
-            style={{
-              color: "#6b7280",
-              fontSize: "11px",
-              fontWeight: "700",
-            }}
-          >
-            VENUE
-          </div>
-
-          <div
-            style={{
-              marginTop: "4px",
-              color: match.venue
-                ? "#e5e7eb"
-                : "#6b7280",
-              fontWeight: "600",
-            }}
-          >
-            {match.venue ||
-              "Not assigned"}
-          </div>
-        </div>
-      </div>
-
-      {/* ================================================== */}
-      {/* SCORE */}
-      {/* ================================================== */}
-
-      {(scoreA !== null ||
-        scoreB !== null) && (
-        <div
-          style={{
-            display: "flex",
-            gap: "25px",
-            marginTop: "18px",
-            padding: "15px",
-            background: "#080b14",
-            border:
-              "1px solid #263044",
-          }}
-        >
-          <div>
-            <div
-              style={{
-                color: "#9ca3af",
-                fontSize: "12px",
-              }}
-            >
-              {entryAName}
+      </main>
+
+      {/* =========================================================
+          MODAL 1: MANAGE MATCH (SCORE & WINNER DECLARATION)
+          ========================================================= */}
+      {managingMatch && (
+        <div className="sports-modal-overlay">
+          <div className="sports-modal">
+            <div className="sports-modal-header">
+              <h3 className="sports-modal-title">Manage Match #{managingMatch.id}</h3>
+              <button
+                onClick={() => setManagingMatch(null)}
+                style={{ background: "transparent", border: "none", color: "#9ca3af", fontSize: "1.2rem", cursor: "pointer" }}
+              >
+                ✕
+              </button>
             </div>
 
-            <strong
-              style={{
-                fontSize: "24px",
-              }}
-            >
-              {scoreA ?? "-"}
-            </strong>
-          </div>
-
-          <div
-            style={{
-              color: "#6b7280",
-              alignSelf: "center",
-              fontWeight: "800",
-            }}
-          >
-            VS
-          </div>
-
-          <div>
-            <div
-              style={{
-                color: "#9ca3af",
-                fontSize: "12px",
-              }}
-            >
-              {entryBName}
-            </div>
-
-            <strong
-              style={{
-                fontSize: "24px",
-              }}
-            >
-              {scoreB ?? "-"}
-            </strong>
-          </div>
-        </div>
-      )}
-
-      {/* ================================================== */}
-      {/* SCHEDULE EDITOR */}
-      {/* ================================================== */}
-
-      {showSchedule &&
-        status !== "COMPLETED" && (
-          <div
-            style={{
-              marginTop: "18px",
-              padding: "18px",
-              background: "#0b1020",
-              border:
-                "1px solid #374151",
-            }}
-          >
-            <div
-              style={{
-                fontWeight: "800",
-                marginBottom: "14px",
-                color: "#facc15",
-              }}
-            >
-              SCHEDULE MATCH
-            </div>
-
-            <div
-              style={{
-                display: "grid",
-                gap: "12px",
-              }}
-            >
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    marginBottom: "6px",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                  }}
-                >
-                  DATE & TIME
-                </label>
-
-                <input
-                  type="datetime-local"
-                  value={scheduledAt}
-                  onChange={(e) =>
-                    setScheduledAt(
-                      e.target.value
-                    )
-                  }
-                  style={{
-                    width: "100%",
-                    padding: "11px",
-                    background: "#111827",
-                    color: "#fff",
-                    border:
-                      "1px solid #374151",
-                    borderRadius: "6px",
-                  }}
-                />
+            <div className="sports-modal-body">
+              <div style={{ fontSize: "0.85rem", color: "#9ca3af", marginBottom: "12px" }}>
+                {managingMatch.sport?.name || "Sport"} • {managingMatch.category?.name || "Category"} •{" "}
+                {managingMatch.round?.name || "Round"}
               </div>
 
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    marginBottom: "6px",
-                    color: "#9ca3af",
-                    fontSize: "13px",
-                  }}
+              {/* Head to Head Card */}
+              <div className="sports-score-box">
+                {/* Participant A */}
+                <div
+                  className={`sports-participant-card ${
+                    String(matchWinnerId) === String(managingMatch.entryAId) ? "selected-winner" : ""
+                  }`}
+                  onClick={() => setMatchWinnerId(String(managingMatch.entryAId))}
+                  style={{ cursor: "pointer" }}
                 >
-                  VENUE
-                </label>
+                  <strong style={{ fontSize: "1rem", color: "#f3f4f6" }}>
+                    {getEntryName(managingMatch.entryA, managingMatch.entryAId)}
+                  </strong>
+                  <div style={{ fontSize: "0.8rem", color: "#9ca3af" }}>
+                    {getEntryDept(managingMatch.entryA)}
+                  </div>
+                  <input
+                    type="number"
+                    className="sports-score-input"
+                    value={matchScoreA}
+                    onChange={(e) => setMatchScoreA(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    placeholder="0"
+                  />
+                  <div style={{ marginTop: "6px", fontSize: "0.75rem", color: "#60a5fa" }}>
+                    {String(matchWinnerId) === String(managingMatch.entryAId)
+                      ? "✓ Winner Selected"
+                      : "Click to select winner"}
+                  </div>
+                </div>
 
+                <div className="sports-vs-divider">VS</div>
+
+                {/* Participant B */}
+                <div
+                  className={`sports-participant-card ${
+                    String(matchWinnerId) === String(managingMatch.entryBId) ? "selected-winner" : ""
+                  }`}
+                  onClick={() => setMatchWinnerId(String(managingMatch.entryBId))}
+                  style={{ cursor: "pointer" }}
+                >
+                  <strong style={{ fontSize: "1rem", color: "#f3f4f6" }}>
+                    {getEntryName(managingMatch.entryB, managingMatch.entryBId)}
+                  </strong>
+                  <div style={{ fontSize: "0.8rem", color: "#9ca3af" }}>
+                    {getEntryDept(managingMatch.entryB)}
+                  </div>
+                  <input
+                    type="number"
+                    className="sports-score-input"
+                    value={matchScoreB}
+                    onChange={(e) => setMatchScoreB(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    placeholder="0"
+                  />
+                  <div style={{ marginTop: "6px", fontSize: "0.75rem", color: "#60a5fa" }}>
+                    {String(matchWinnerId) === String(managingMatch.entryBId)
+                      ? "✓ Winner Selected"
+                      : "Click to select winner"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Note / Detail */}
+              <div style={{ marginBottom: "16px" }}>
+                <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                  Match Notes (optional):
+                </label>
                 <input
                   type="text"
-                  value={venue}
-                  onChange={(e) =>
-                    setVenue(
-                      e.target.value
-                    )
-                  }
-                  placeholder="Enter venue"
-                  style={{
-                    width: "100%",
-                    padding: "11px",
-                    background: "#111827",
-                    color: "#fff",
-                    border:
-                      "1px solid #374151",
-                    borderRadius: "6px",
-                  }}
+                  className="sports-input"
+                  style={{ width: "100%", boxSizing: "border-box" }}
+                  value={matchDetail}
+                  onChange={(e) => setMatchDetail(e.target.value)}
+                  placeholder="e.g. 21-18, 21-19 or Overtime victory"
                 />
               </div>
+            </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  gap: "10px",
-                  flexWrap: "wrap",
-                }}
+            <div className="sports-modal-footer">
+              <button
+                onClick={() => setManagingMatch(null)}
+                className="sports-btn sports-btn-outline"
+                disabled={matchActionLoading}
               >
-                <button
-                  onClick={
-                    saveSchedule
-                  }
-                  disabled={
-                    savingSchedule
-                  }
-                  style={
-                    primaryButton
-                  }
-                >
-                  {savingSchedule
-                    ? "SAVING..."
-                    : "SAVE SCHEDULE"}
-                </button>
-
-                <button
-                  onClick={
-                    clearSchedule
-                  }
-                  disabled={
-                    savingSchedule
-                  }
-                  style={
-                    secondaryButton
-                  }
-                >
-                  CLEAR SCHEDULE
-                </button>
-
-                <button
-                  onClick={() =>
-                    setShowSchedule(
-                      false
-                    )
-                  }
-                  style={{
-                    ...secondaryButton,
-                    opacity: 0.8,
-                  }}
-                >
-                  CANCEL
-                </button>
-              </div>
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveScoreOnly}
+                className="sports-btn sports-btn-secondary"
+                disabled={matchActionLoading}
+              >
+                Save Score Only
+              </button>
+              <button
+                onClick={handleFinalizeMatch}
+                className="sports-btn sports-btn-success"
+                disabled={matchActionLoading || !matchWinnerId}
+              >
+                {matchActionLoading ? "Finalizing..." : "Finalize & Advance Winner"}
+              </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-      {/* ================================================== */}
-      {/* ACTIONS */}
-      {/* ================================================== */}
+      {/* =========================================================
+          MODAL 2: RESET CATEGORY CONFIRMATION & PREVIEW
+          ========================================================= */}
+      {resetModalOpen && (
+        <div className="sports-modal-overlay">
+          <div className="sports-modal">
+            <div className="sports-modal-header">
+              <h3 className="sports-modal-title" style={{ color: "#f87171" }}>
+                ⚠️ Reset Category Tournament
+              </h3>
+              <button
+                onClick={() => setResetModalOpen(false)}
+                style={{ background: "transparent", border: "none", color: "#9ca3af", fontSize: "1.2rem", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
 
-      <div
-        style={{
-          display: "flex",
-          gap: "10px",
-          flexWrap: "wrap",
-          marginTop: "18px",
-        }}
-      >
-        {status !== "COMPLETED" && (
-          <button
-            onClick={() =>
-              setShowSchedule(
-                (prev) => !prev
-              )
-            }
-            style={
-              secondaryButton
-            }
-          >
-            {showSchedule
-              ? "CLOSE SCHEDULE"
-              : match.scheduledAt
-              ? "EDIT SCHEDULE"
-              : "SCHEDULE MATCH"}
-          </button>
-        )}
+            <div className="sports-modal-body">
+              <div style={{ marginBottom: "16px", color: "#fca5a5", fontSize: "0.9rem", lineHeight: "1.5" }}>
+                You are about to reset tournament data for{" "}
+                <strong>{resetPreview?.categoryName || "this category"}</strong>. Review the affected
+                impact summary below:
+              </div>
 
-        {status !== "LIVE" &&
-              status !== "COMPLETED" &&
-              match.entryAId &&
-              match.entryBId && (
-            <button
-              onClick={() =>
-                onStart(
-                  match.id
-                )
-              }
-              style={
-                primaryButton
-              }
-            >
-              START MATCH
-            </button>
-          )}
+              {/* Impact Summary Table */}
+              <div
+                style={{
+                  background: "#0d131f",
+                  border: "1px solid #374151",
+                  borderRadius: "10px",
+                  padding: "16px",
+                  marginBottom: "18px",
+                  fontSize: "0.875rem",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <span>Draws & Rounds Affected:</span>
+                  <strong style={{ color: "#f87171" }}>
+                    {resetPreview?.drawsCount || 0} draws ({resetPreview?.roundsCount || 0} rounds)
+                  </strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <span>Matches & Scores Affected:</span>
+                  <strong style={{ color: "#f87171" }}>{resetPreview?.matchesCount || 0} matches</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                  <span>Final Results Affected:</span>
+                  <strong style={{ color: "#f87171" }}>{resetPreview?.resultsCount || 0} results</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between" }}>
+                  <span>Standings & Points Impact:</span>
+                  <strong style={{ color: "#fbbf24" }}>Recalculated automatically</strong>
+                </div>
+              </div>
 
-        {status === "LIVE" && (
-          <>
-            <button
-              onClick={() =>
-                onScore(
-                  match
-                )
-              }
-              style={
-                primaryButton
-              }
-            >
-              UPDATE SCORE
-            </button>
+              {/* Preserve Registrations Checkbox (Checked by default) */}
+              <div style={{ marginBottom: "18px", display: "flex", alignItems: "center", gap: "10px" }}>
+                <input
+                  type="checkbox"
+                  id="preserve-reg-check"
+                  checked={preserveRegistrations}
+                  onChange={(e) => setPreserveRegistrations(e.target.checked)}
+                  style={{ width: "18px", height: "18px", cursor: "pointer" }}
+                />
+                <label htmlFor="preserve-reg-check" style={{ fontSize: "0.9rem", cursor: "pointer" }}>
+                  <strong>Preserve participant registrations</strong> ({resetPreview?.entriesCount || 0} entries
+                  will remain intact)
+                </label>
+              </div>
 
-            <button
-              onClick={() =>
-                onComplete(
-                  match
-                )
-              }
-              style={
-                secondaryButton
-              }
-            >
-              COMPLETE MATCH
-            </button>
-          </>
-        )}
+              <div>
+                <label className="sports-label" style={{ display: "block", marginBottom: "6px" }}>
+                  Reset Reason (recorded in audit log):
+                </label>
+                <input
+                  type="text"
+                  className="sports-input"
+                  style={{ width: "100%", boxSizing: "border-box" }}
+                  value={resetReason}
+                  onChange={(e) => setResetReason(e.target.value)}
+                  placeholder="e.g. Rerunning bracket due to registration adjustments"
+                />
+              </div>
+            </div>
 
-        {status === "COMPLETED" && (
-          <span
-            style={{
-              color: "#86efac",
-              fontWeight: "700",
-            }}
-          >
-            ✓ Result recorded
-          </span>
-        )}
-      </div>
+            <div className="sports-modal-footer">
+              <button
+                onClick={() => setResetModalOpen(false)}
+                className="sports-btn sports-btn-outline"
+                disabled={resetLoading}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleExecuteReset}
+                className="sports-btn sports-btn-danger"
+                disabled={resetLoading}
+              >
+                {resetLoading ? "Resetting..." : "Confirm & Execute Reset"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          MODAL 3: DEPARTMENT POINTS BREAKDOWN
+          ========================================================= */}
+      {breakdownModalOpen && selectedBreakdownDept && (
+        <div className="sports-modal-overlay">
+          <div className="sports-modal" style={{ maxWidth: "680px" }}>
+            <div className="sports-modal-header">
+              <h3 className="sports-modal-title">
+                Points Breakdown — {selectedBreakdownDept.department?.name || `Dept #${selectedBreakdownDept.departmentId}`}
+              </h3>
+              <button
+                onClick={() => setBreakdownModalOpen(false)}
+                style={{ background: "transparent", border: "none", color: "#9ca3af", fontSize: "1.2rem", cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="sports-modal-body">
+              {breakdownLoading ? (
+                <div style={{ padding: "20px", textAlign: "center", color: "#9ca3af" }}>
+                  Loading itemized points ledger...
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", gap: "16px", marginBottom: "20px" }}>
+                    <div style={{ flex: 1, background: "#0d131f", padding: "14px", borderRadius: "10px", border: "1px solid #1f2937" }}>
+                      <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>Competition Points</div>
+                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#f3f4f6" }}>
+                        {selectedBreakdownDept.competitionPoints ?? selectedBreakdownDept.totalPoints ?? 0}
+                      </div>
+                    </div>
+                    <div style={{ flex: 1, background: "#0d131f", padding: "14px", borderRadius: "10px", border: "1px solid #1f2937" }}>
+                      <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>Manual Adjustments</div>
+                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#fbbf24" }}>
+                        {selectedBreakdownDept.manualPoints || 0}
+                      </div>
+                    </div>
+                    <div style={{ flex: 1, background: "#0d131f", padding: "14px", borderRadius: "10px", border: "1px solid #1f2937" }}>
+                      <div style={{ fontSize: "0.75rem", color: "#9ca3af" }}>Total Points</div>
+                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#f87171" }}>
+                        {selectedBreakdownDept.totalPoints || 0}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Competition Medals Breakdown */}
+                  <h4 style={{ margin: "0 0 10px 0", fontSize: "0.95rem", color: "#f3f4f6" }}>
+                    Competition Medals Earned
+                  </h4>
+                  <div className="sports-table-container" style={{ marginBottom: "20px" }}>
+                    <table className="sports-table">
+                      <thead>
+                        <tr>
+                          <th>Sport & Category</th>
+                          <th>Position</th>
+                          <th>Points Earned</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(selectedBreakdownDept.items || []).map((item, i) => (
+                          <tr key={i}>
+                            <td>{item.category || "Competition"}</td>
+                            <td>
+                              <span
+                                className={`sports-badge ${
+                                  item.position === "GOLD"
+                                    ? "badge-gold"
+                                    : item.position === "SILVER"
+                                    ? "badge-silver"
+                                    : "badge-bronze"
+                                }`}
+                              >
+                                {item.position}
+                              </span>
+                            </td>
+                            <td>
+                              <strong>+{item.points} pts</strong>
+                            </td>
+                          </tr>
+                        ))}
+                        {(!selectedBreakdownDept.items || selectedBreakdownDept.items.length === 0) && (
+                          <tr>
+                            <td colSpan="3" className="sports-empty-state">
+                              No competition podium points recorded yet.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Manual Point Adjustments */}
+                  <h4 style={{ margin: "0 0 10px 0", fontSize: "0.95rem", color: "#f3f4f6" }}>
+                    Manual Points Adjustments
+                  </h4>
+                  <div className="sports-table-container">
+                    <table className="sports-table">
+                      <thead>
+                        <tr>
+                          <th>Timestamp</th>
+                          <th>Delta</th>
+                          <th>Reason</th>
+                          <th>Admin</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(selectedBreakdownDept.manualAdjustments || []).map((adj, i) => (
+                          <tr key={i}>
+                            <td style={{ fontSize: "0.8rem", color: "#9ca3af" }}>
+                              {new Date(adj.createdAt).toLocaleDateString()}
+                            </td>
+                            <td>
+                              <strong style={{ color: adj.deltaPoints >= 0 ? "#34d399" : "#f87171" }}>
+                                {adj.deltaPoints >= 0 ? `+${adj.deltaPoints}` : adj.deltaPoints} pts
+                              </strong>
+                            </td>
+                            <td>{adj.reason}</td>
+                            <td>{adj.adminUser}</td>
+                          </tr>
+                        ))}
+                        {(!selectedBreakdownDept.manualAdjustments ||
+                          selectedBreakdownDept.manualAdjustments.length === 0) && (
+                          <tr>
+                            <td colSpan="4" className="sports-empty-state">
+                              No manual adjustments for this department.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="sports-modal-footer">
+              <button
+                onClick={() => setBreakdownModalOpen(false)}
+                className="sports-btn sports-btn-outline"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-// ======================================================
-// ENTRY NAME HELPER
-// ======================================================
-
-function getEntryName(
-  entry,
-  entryId,
-  fallback
-) {
-  if (!entry) {
-    return entryId
-      ? `Entry ${entryId}`
-      : fallback;
-  }
-
-  return (
-    entry.name ||
-    entry.department
-      ?.name ||
-    entry.departmentName ||
-    (entryId
-      ? `Entry ${entryId}`
-      : fallback)
-  );
-}
-
-// ======================================================
-// MODAL STYLES
-// ======================================================
-
-const modalOverlay = {
-  position:
-    "fixed",
-  inset: 0,
-  background:
-    "rgba(0,0,0,.8)",
-  display:
-    "flex",
-  alignItems:
-    "center",
-  justifyContent:
-    "center",
-  padding: "20px",
-  zIndex: 9999,
-};
-
-const modalBox = {
-  width: "100%",
-  maxWidth: "500px",
-  background:
-    "#111827",
-  padding: "30px",
-  border:
-    "1px solid #374151",
-};
-
-// ======================================================
-// TABLE STYLES
-// ======================================================
-
-const thStyle = {
-  textAlign:
-    "left",
-  padding:
-    "13px",
-  borderBottom:
-    "1px solid #374151",
-  color:
-    "#9ca3af",
-  fontSize:
-    "13px",
-};
-
-const tdStyle = {
-  padding:
-    "14px 13px",
-  borderBottom:
-    "1px solid #1f2937",
-  verticalAlign:
-    "top",
-};
-
-const inputStyle = {
-  width:
-    "100%",
-  boxSizing:
-    "border-box",
-  padding:
-    "12px",
-  marginTop:
-    "7px",
-  background:
-    "#080b14",
-  color:
-    "#fff",
-  border:
-    "1px solid #374151",
-};
-
-const primaryButton = {
-  padding:
-    "11px 16px",
-  border:
-    "none",
-  background:
-    "#e63946",
-  color:
-    "#fff",
-  fontWeight:
-    "800",
-  cursor:
-    "pointer",
-};
-
-const secondaryButton = {
-  padding:
-    "11px 16px",
-  border:
-    "1px solid #374151",
-  background:
-    "transparent",
-  color:
-    "#fff",
-  fontWeight:
-    "700",
-  cursor:
-    "pointer",
-};
-
-const dangerButton = {
-  padding:
-    "11px 16px",
-  border:
-    "none",
-  background:
-    "#991b1b",
-  color:
-    "#fff",
-  fontWeight:
-    "800",
-  cursor:
-    "pointer",
-};
-
 export default Admin;
-

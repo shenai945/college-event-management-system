@@ -1309,3 +1309,105 @@
   }
 
 }
+
+/* =========================================================
+   SPORTS NAVBAR
+   ========================================================= */
+
+.sports-navbar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  background: rgba(7, 26, 51, 0.96);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 12px 0;
+}
+
+.sports-nav-inner {
+  width: min(1300px, calc(100% - 40px));
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.sports-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: white;
+}
+
+.sports-brand-logo {
+  font-size: 24px;
+}
+
+.sports-brand-title {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: 0.1em;
+  color: white;
+}
+
+.sports-brand-subtitle {
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.sports-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sports-nav-links a {
+  color: #cbd5e1;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  transition: color 0.2s;
+}
+
+.sports-nav-links a:hover {
+  color: #ffffff;
+}
+
+.sports-nav-btn {
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: all 0.2s;
+}
+
+.sports-nav-btn.admin {
+  background: rgba(229, 72, 77, 0.2);
+  border: 1px solid #e5484d;
+  color: #fca5a5 !important;
+}
+
+.sports-nav-btn.admin:hover {
+  background: #e5484d;
+  color: white !important;
+}
+
+.sports-nav-btn.back {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: white !important;
+}
+
+.sports-nav-btn.back:hover {
+  background: rgba(255, 255, 255, 0.2);
+}

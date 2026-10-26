@@ -21,6 +21,7 @@ model Department {
   entries       CompetitionEntry[]
   standings     DepartmentStanding[]
   registrations MatchRegistration[]
+  adjustments   PointAdjustment[]
 }
 
 // =====================================================
@@ -437,13 +438,15 @@ model PlayerPerformance {
 // =====================================================
 
 model DepartmentStanding {
-  id           Int      @id @default(autoincrement())
-  departmentId Int      @unique
-  gold         Int      @default(0)
-  silver       Int      @default(0)
-  bronze       Int      @default(0)
-  points       Int      @default(0)
-  updatedAt    DateTime @updatedAt
+  id                Int      @id @default(autoincrement())
+  departmentId      Int      @unique
+  gold              Int      @default(0)
+  silver            Int      @default(0)
+  bronze            Int      @default(0)
+  points            Int      @default(0)
+  competitionPoints Int      @default(0)
+  manualPoints      Int      @default(0)
+  updatedAt         DateTime @updatedAt
 
   department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
 }
@@ -579,4 +582,44 @@ enum Medal {
   GOLD
   SILVER
   BRONZE
+}
+
+// =====================================================
+// AUDIT LOG
+// =====================================================
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  action     String
+  category   String?
+  entityType String?
+  entityId   Int?
+  adminUser  String   @default("admin")
+  details    String?
+  reason     String?
+  oldValue   String?
+  newValue   String?
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([createdAt])
+}
+
+// =====================================================
+// MANUAL POINT ADJUSTMENT
+// =====================================================
+
+model PointAdjustment {
+  id           Int        @id @default(autoincrement())
+  departmentId Int
+  points       Int
+  reason       String
+  adminUser    String     @default("admin")
+  year         String     @default("2026-27")
+  createdAt    DateTime   @default(now())
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@index([departmentId])
+  @@index([year])
 }

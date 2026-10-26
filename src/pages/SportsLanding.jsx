@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   sports,
@@ -708,9 +709,40 @@ function SportsLanding() {
     <main className="sports-page">
 
       {/* ===================================================
+          SPORTS NAVBAR
+      =================================================== */}
+      <nav className="sports-navbar">
+        <div className="sports-nav-inner">
+          <Link to="/" className="sports-brand">
+            <span className="sports-brand-logo">🏆</span>
+            <div>
+              <div className="sports-brand-title">FAMT ARENA</div>
+              <div className="sports-brand-subtitle">SPORTS SECTION</div>
+            </div>
+          </Link>
+
+          <div className="sports-nav-links">
+            <a href="#live">Live Now</a>
+            <a href="#points">Points Table</a>
+            <a href="#sports-list">Competitions</a>
+            <a href="#schedule">Schedule</a>
+            <a href="#draws">Draws</a>
+            <a href="#results">Results</a>
+
+            <Link to="/admin" className="sports-nav-btn admin">
+              Sports Admin
+            </Link>
+
+            <Link to="/" className="sports-nav-btn back">
+              All Arenas ↗
+            </Link>
+          </div>
+        </div>
+      </nav>
+
+      {/* ===================================================
           HERO
       =================================================== */}
-
       <section className="sports-hero">
 
         <div className="sports-hero-overlay"></div>
@@ -1046,7 +1078,7 @@ function SportsLanding() {
           SPORTS & REGISTRATION
       =================================================== */}
 
-      <section className="sports-section events-section">
+      <section className="sports-section events-section" id="sports-list">
 
         <div className="section-heading">
 
@@ -1194,6 +1226,96 @@ function SportsLanding() {
                   </div>
 
                 </div>
+
+                {/* ================= BACKEND CATEGORIES & REGISTRATION ================= */}
+                {(() => {
+                  const matchingSport = backendSports.find(
+                    (bs) => bs.name?.toLowerCase() === sport.name?.toLowerCase() || bs.id === sport.id
+                  );
+                  const cats = matchingSport?.categories || [];
+                  if (cats.length === 0) return null;
+
+                  return (
+                    <div
+                      style={{
+                        marginTop: "16px",
+                        paddingTop: "14px",
+                        borderTop: "1px solid var(--grey)",
+                      }}
+                    >
+                      <small
+                        style={{
+                          fontWeight: "700",
+                          color: "var(--navy)",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.05em",
+                          display: "block",
+                          marginBottom: "10px",
+                          fontSize: "0.75rem",
+                        }}
+                      >
+                        Categories & Registration:
+                      </small>
+                      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                        {cats.map((cat) => (
+                          <div
+                            key={cat.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              padding: "8px 12px",
+                              background: "var(--off-white)",
+                              borderRadius: "6px",
+                              border: "1px solid #e2e8f0",
+                            }}
+                          >
+                            <div>
+                              <strong style={{ fontSize: "0.85rem", color: "var(--navy)" }}>
+                                {cat.name}
+                              </strong>
+                              <span style={{ fontSize: "0.75rem", color: "var(--muted)", marginLeft: "6px" }}>
+                                ({cat.entryType})
+                              </span>
+                            </div>
+
+                            {cat.registrationStatus === "OPEN" ? (
+                              <Link
+                                to={`/sports/register/${cat.id}`}
+                                style={{
+                                  background: "#16a34a",
+                                  color: "#fff",
+                                  padding: "5px 12px",
+                                  borderRadius: "4px",
+                                  fontWeight: "700",
+                                  fontSize: "0.75rem",
+                                  textDecoration: "none",
+                                  letterSpacing: "0.03em",
+                                  boxShadow: "0 2px 6px rgba(22, 163, 74, 0.3)",
+                                }}
+                              >
+                                Register Now →
+                              </Link>
+                            ) : (
+                              <span
+                                style={{
+                                  fontSize: "0.75rem",
+                                  color: "#94a3b8",
+                                  fontWeight: "600",
+                                  background: "#f1f5f9",
+                                  padding: "4px 8px",
+                                  borderRadius: "4px",
+                                }}
+                              >
+                                Closed
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
               </article>
 

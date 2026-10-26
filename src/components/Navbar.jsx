@@ -4,7 +4,9 @@ import './Navbar.css'
 
 const navItems = [
     { name: 'Home', path: '/' },
-    { name: 'Events', path: '/events' },
+    { name: 'Sports', path: '/sports' },
+    { name: 'Cultural', path: '/cultural' },
+    { name: 'Technical', path: '/technical' },
     { name: 'Schedule', path: '/schedule' },
     { name: 'Gallery', path: '/gallery' },
     { name: 'About', path: '/about' },

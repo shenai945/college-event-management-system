@@ -27,6 +27,7 @@ const highlights = [
 
 export default function Landing() {
   const [currentHighlight, setCurrentHighlight] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -66,7 +67,9 @@ export default function Landing() {
 
           <div className="desktop-nav">
             <Link to="/">Home</Link>
-            <Link to="/events">Events</Link>
+            <Link to="/sports">Sports</Link>
+            <Link to="/cultural">Cultural</Link>
+            <Link to="/technical">Technical</Link>
             <Link to="/schedule">Schedule</Link>
             <Link to="/gallery">Gallery</Link>
             <Link to="/about">About</Link>
@@ -76,12 +79,35 @@ export default function Landing() {
           <button
             className="mobile-menu-button"
             type="button"
-            aria-label="Open menu"
+            aria-label="Toggle menu"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
           >
-            ☰
+            {mobileMenuOpen ? "✕" : "☰"}
           </button>
 
         </div>
+
+        {mobileMenuOpen && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "12px",
+              padding: "16px 24px",
+              background: "rgba(7, 23, 43, 0.98)",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+            }}
+          >
+            <Link to="/" onClick={() => setMobileMenuOpen(false)}>Home</Link>
+            <Link to="/sports" onClick={() => setMobileMenuOpen(false)}>Sports Arena</Link>
+            <Link to="/cultural" onClick={() => setMobileMenuOpen(false)}>Cultural Arena</Link>
+            <Link to="/technical" onClick={() => setMobileMenuOpen(false)}>Technical Arena</Link>
+            <Link to="/schedule" onClick={() => setMobileMenuOpen(false)}>Schedule</Link>
+            <Link to="/gallery" onClick={() => setMobileMenuOpen(false)}>Gallery</Link>
+            <Link to="/about" onClick={() => setMobileMenuOpen(false)}>About</Link>
+            <Link to="/contact" onClick={() => setMobileMenuOpen(false)}>Contact</Link>
+          </div>
+        )}
       </nav>
 
 
