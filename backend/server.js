@@ -5,6 +5,19 @@ const jwt = require("jsonwebtoken");
 const { PrismaClient } = require("@prisma/client");
 const { PrismaPg } = require("@prisma/adapter-pg");
 const { Pool } = require("pg");
+const {
+  isTeamCategory,
+  shuffleArray,
+  nextPowerOfTwo,
+  parseNumericScore,
+  calculateGroupStandings,
+  generateRoundRobinPairs,
+  createDepartmentAwarePairs,
+  generateTeamTournamentDraw,
+  generateNonTeamTournamentDraw,
+  syncTournamentProgression,
+  buildEnrichedDrawResponse,
+} = require("./tournamentLogic");
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -91,115 +104,297 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({
 adapter,
 });
+
+// ============================================================
+// PUBLIC VISIBILITY SETTINGS STORAGE & INITIALIZATION
+// ============================================================
+const DEFAULT_VISIBILITY = {
+  pointTable: true,
+  schedule: true,
+  liveScores: true,
+  results: true,
+  groupStandings: true,
+  draws: true,
+  medalists: true,
+};
+
+async function initPublicSettingsTable() {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS public_settings (
+        key VARCHAR(100) PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    const { rows } = await pool.query(
+      "SELECT value FROM public_settings WHERE key = 'visibility' LIMIT 1"
+    );
+    if (rows.length === 0) {
+      await pool.query(
+        "INSERT INTO public_settings (key, value) VALUES ('visibility', $1)",
+        [JSON.stringify(DEFAULT_VISIBILITY)]
+      );
+    }
+  } catch (err) {
+    console.error("initPublicSettingsTable error:", err);
+  }
+}
+initPublicSettingsTable();
+// ============================================================
+// CATEGORY POINT SCHEME RESOLVER
+// ============================================================
+function resolveCategoryPoints(category, pointScheme) {
+  const catName = category?.name || "";
+  const isTeam = isTeamCategory(category);
+  const isRelay = catName.toLowerCase().includes("relay");
+  const isDoublesOrMixed =
+    catName.toLowerCase().includes("doubles") ||
+    catName.toLowerCase().includes("mixed");
+
+  const defaultGold = isTeam ? 25 : (isRelay ? 15 : (isDoublesOrMixed ? 10 : 5));
+  const defaultSilver = isTeam ? 15 : (isRelay ? 10 : (isDoublesOrMixed ? 7 : 3));
+  const defaultBronze = isTeam ? 0 : (isRelay ? 5 : (isDoublesOrMixed ? 4 : 1));
+
+  const goldPoints = Number(pointScheme?.goldPoints ?? defaultGold);
+  const silverPoints = Number(pointScheme?.silverPoints ?? defaultSilver);
+  const bronzePoints = Number(pointScheme?.bronzePoints ?? defaultBronze);
+
+  return { goldPoints, silverPoints, bronzePoints };
+}
+
 // ============================================================
 // RECALCULATE DEPARTMENT STANDINGS
-// CompetitionResult is the source of truth.
+// CompetitionResult is the single source of truth.
 // ============================================================
 async function recalculateDepartmentStandings(
-tx = prisma,
-year = "2026-27"
+  tx = prisma,
+  year = "2026-27"
 ) {
-const departments = await tx.department.findMany({
-select: {
-id: true,
-},
-});
-const results = await tx.competitionResult.findMany({
-where: {
-year,
-},
-include: {
-entry: {
-select: {
-departmentId: true,
-},
-},
-},
-});
-const adjustments = await tx.pointAdjustment.findMany({
-where: {
-year,
-},
-});
-const totals = new Map();
-for (const department of departments) {
-totals.set(department.id, {
-gold: 0,
-silver: 0,
-bronze: 0,
-competitionPoints: 0,
-manualPoints: 0,
-points: 0,
-});
-}
-for (const result of results) {
-const departmentId = result.entry?.departmentId;
-if (!departmentId) continue;
-if (!totals.has(departmentId)) {
-totals.set(departmentId, {
-gold: 0,
-silver: 0,
-bronze: 0,
-competitionPoints: 0,
-manualPoints: 0,
-points: 0,
-});
-}
-const standing = totals.get(departmentId);
-if (result.medal === "GOLD") {
-standing.gold += 1;
-}
-if (result.medal === "SILVER") {
-standing.silver += 1;
-}
-if (result.medal === "BRONZE") {
-standing.bronze += 1;
-}
-const pts = Number(result.pointsAwarded || 0);
-standing.competitionPoints += pts;
-standing.points += pts;
-}
-for (const adj of adjustments) {
-if (!totals.has(adj.departmentId)) {
-totals.set(adj.departmentId, {
-gold: 0,
-silver: 0,
-bronze: 0,
-competitionPoints: 0,
-manualPoints: 0,
-points: 0,
-});
-}
-const standing = totals.get(adj.departmentId);
-const pts = Number(adj.points || 0);
-standing.manualPoints += pts;
-standing.points += pts;
-}
-for (const [departmentId, standing] of totals) {
-await tx.departmentStanding.upsert({
-where: {
-departmentId,
-},
-update: {
-gold: standing.gold,
-silver: standing.silver,
-bronze: standing.bronze,
-competitionPoints: standing.competitionPoints,
-manualPoints: standing.manualPoints,
-points: standing.points,
-},
-create: {
-departmentId,
-gold: standing.gold,
-silver: standing.silver,
-bronze: standing.bronze,
-competitionPoints: standing.competitionPoints,
-manualPoints: standing.manualPoints,
-points: standing.points,
-},
-});
-}
-return totals;
+  // 1. Fetch all departments
+  const departments = await tx.department.findMany({
+    select: {
+      id: true,
+      name: true,
+      code: true,
+    },
+  });
+
+  // 2. Fetch all categories and point schemes for exact category-based points calculation
+  const allCategories = await tx.sportCategory.findMany({
+    include: {
+      sport: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+  });
+  const categoryMap = new Map();
+  for (const cat of allCategories) {
+    categoryMap.set(cat.id, cat);
+  }
+
+  const pointSchemes = await tx.pointScheme.findMany({
+    where: { year },
+    orderBy: { id: "desc" },
+  });
+  const schemeMap = new Map();
+  for (const ps of pointSchemes) {
+    if (!schemeMap.has(ps.categoryId)) {
+      schemeMap.set(ps.categoryId, ps);
+    }
+  }
+
+  // 3. Fetch all CompetitionResult records for this year (ordered latest first)
+  const results = await tx.competitionResult.findMany({
+    where: {
+      year,
+    },
+    include: {
+      entry: {
+        select: {
+          id: true,
+          name: true,
+          departmentId: true,
+        },
+      },
+      category: {
+        select: {
+          id: true,
+          name: true,
+          sportId: true,
+        },
+      },
+    },
+    orderBy: [{ id: "desc" }],
+  });
+
+  // 4. Fetch manual point adjustments
+  let adjustments = [];
+  try {
+    if (tx.pointAdjustment) {
+      adjustments = await tx.pointAdjustment.findMany({
+        where: {
+          year,
+        },
+      });
+    }
+  } catch (adjErr) {
+    adjustments = [];
+  }
+
+  // 5. Initialize fresh zero totals for every department
+  const totals = new Map();
+  for (const dept of departments) {
+    totals.set(dept.id, {
+      departmentId: dept.id,
+      gold: 0,
+      silver: 0,
+      bronze: 0,
+      goldPoints: 0,
+      silverPoints: 0,
+      bronzePoints: 0,
+      competitionPoints: 0,
+      manualPoints: 0,
+      points: 0,
+    });
+  }
+
+  // 6. Deduplicate & calculate points from saved results
+  // Enforce: at most 1 Gold (pos 1), 1 Silver (pos 2), 1 Bronze (pos 3) per category.
+  const categoryPositionAssigned = new Set();
+  const duplicateResultIdsToDelete = [];
+
+  for (const result of results) {
+    const catId = result.categoryId;
+    const pos = result.position;
+    const deptId = result.entry?.departmentId;
+
+    // Only medal positions 1, 2, 3 earn points
+    if (!pos || pos < 1 || pos > 3 || !deptId) {
+      continue;
+    }
+
+    const posKey = `${catId}_pos_${pos}`;
+    if (categoryPositionAssigned.has(posKey)) {
+      // Duplicate position found in same category - mark older record for cleanup
+      duplicateResultIdsToDelete.push(result.id);
+      continue;
+    }
+    categoryPositionAssigned.add(posKey);
+
+    if (!totals.has(deptId)) {
+      totals.set(deptId, {
+        departmentId: deptId,
+        gold: 0,
+        silver: 0,
+        bronze: 0,
+        goldPoints: 0,
+        silverPoints: 0,
+        bronzePoints: 0,
+        competitionPoints: 0,
+        manualPoints: 0,
+        points: 0,
+      });
+    }
+
+    const standing = totals.get(deptId);
+    const categoryObj = categoryMap.get(catId);
+    const schemeObj = schemeMap.get(catId);
+    const { goldPoints, silverPoints, bronzePoints } = resolveCategoryPoints(
+      categoryObj,
+      schemeObj
+    );
+
+    let awardPts = 0;
+    if (pos === 1 || result.medal === "GOLD") {
+      awardPts = goldPoints;
+      standing.gold += 1;
+      standing.goldPoints += awardPts;
+    } else if (pos === 2 || result.medal === "SILVER") {
+      awardPts = silverPoints;
+      standing.silver += 1;
+      standing.silverPoints += awardPts;
+    } else if (pos === 3 || result.medal === "BRONZE") {
+      awardPts = bronzePoints;
+      standing.bronze += 1;
+      standing.bronzePoints += awardPts;
+    }
+
+    standing.competitionPoints += awardPts;
+    standing.points += awardPts;
+
+    // Sync pointsAwarded on the CompetitionResult record if it differed
+    if (result.pointsAwarded !== awardPts) {
+      await tx.competitionResult
+        .update({
+          where: { id: result.id },
+          data: { pointsAwarded: awardPts },
+        })
+        .catch(() => {});
+    }
+  }
+
+  // Clean up any stale duplicate results found
+  if (duplicateResultIdsToDelete.length > 0) {
+    await tx.competitionResult
+      .deleteMany({
+        where: { id: { in: duplicateResultIdsToDelete } },
+      })
+      .catch(() => {});
+  }
+
+  // 7. Add manual adjustments (strictly separated from competition points)
+  for (const adj of adjustments) {
+    if (!totals.has(adj.departmentId)) {
+      totals.set(adj.departmentId, {
+        departmentId: adj.departmentId,
+        gold: 0,
+        silver: 0,
+        bronze: 0,
+        goldPoints: 0,
+        silverPoints: 0,
+        bronzePoints: 0,
+        competitionPoints: 0,
+        manualPoints: 0,
+        points: 0,
+      });
+    }
+    const standing = totals.get(adj.departmentId);
+    const pts = Number(adj.points || 0);
+    standing.manualPoints += pts;
+    standing.points += pts;
+  }
+
+  // 8. Persist fresh recalculated totals in PostgreSQL
+  for (const [departmentId, standing] of totals) {
+    await tx.departmentStanding.upsert({
+      where: {
+        departmentId,
+      },
+      update: {
+        gold: standing.gold,
+        silver: standing.silver,
+        bronze: standing.bronze,
+        competitionPoints: standing.competitionPoints,
+        manualPoints: standing.manualPoints,
+        points: standing.points,
+      },
+      create: {
+        departmentId,
+        gold: standing.gold,
+        silver: standing.silver,
+        bronze: standing.bronze,
+        competitionPoints: standing.competitionPoints,
+        manualPoints: standing.manualPoints,
+        points: standing.points,
+      },
+    });
+  }
+
+  return totals;
 }
 
 // ============================================================
@@ -219,9 +414,10 @@ oldValue = null,
 newValue = null,
 }
 ) {
-try {
-const client = tx || prisma;
-return await client.auditLog.create({
+  try {
+    const client = tx || prisma;
+    if (!client || !client.auditLog) return null;
+    return await client.auditLog.create({
 data: {
 action,
 category: category ? String(category) : null,
@@ -336,47 +532,172 @@ message: "Failed to fetch departments",
 }
 });
 // ============================================================
+// PUBLIC DISPLAY SETTINGS ENDPOINTS
+// ============================================================
+app.get("/api/public-settings", async (req, res) => {
+  try {
+    res.set({
+      "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+      "Pragma": "no-cache",
+      "Expires": "0",
+    });
+    const { rows } = await pool.query(
+      "SELECT value FROM public_settings WHERE key = 'visibility' LIMIT 1"
+    );
+    const visibility = rows.length > 0 ? rows[0].value : DEFAULT_VISIBILITY;
+    return res.json({
+      success: true,
+      settings: { ...DEFAULT_VISIBILITY, ...visibility },
+    });
+  } catch (err) {
+    console.error("Get public settings error:", err);
+    return res.json({ success: true, settings: DEFAULT_VISIBILITY });
+  }
+});
+
+app.get("/api/admin/public-settings", requireAdmin, async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      "SELECT value, updated_at FROM public_settings WHERE key = 'visibility' LIMIT 1"
+    );
+    const visibility = rows.length > 0 ? rows[0].value : DEFAULT_VISIBILITY;
+    return res.json({
+      success: true,
+      settings: { ...DEFAULT_VISIBILITY, ...visibility },
+      updatedAt: rows[0]?.updated_at,
+    });
+  } catch (err) {
+    console.error("Get admin public settings error:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+app.post("/api/admin/public-settings", requireAdmin, async (req, res) => {
+  try {
+    const { settings } = req.body;
+    if (!settings || typeof settings !== "object") {
+      return res.status(400).json({ success: false, message: "Invalid settings object" });
+    }
+    const merged = { ...DEFAULT_VISIBILITY };
+    for (const key of Object.keys(DEFAULT_VISIBILITY)) {
+      if (typeof settings[key] === "boolean") {
+        merged[key] = settings[key];
+      }
+    }
+    await pool.query(
+      `INSERT INTO public_settings (key, value, updated_at)
+       VALUES ('visibility', $1, NOW())
+       ON CONFLICT (key) DO UPDATE
+       SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(merged)]
+    );
+    await logAudit(prisma, {
+      action: "PUBLIC_VISIBILITY_UPDATE",
+      entityType: "PublicSettings",
+      details: merged,
+      reason: "Admin updated public site visibility controls",
+      adminUser: req.admin?.role || "admin",
+    });
+    return res.json({
+      success: true,
+      message: "Public visibility settings saved successfully",
+      settings: merged,
+    });
+  } catch (err) {
+    console.error("Save public settings error:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================
 // POINT TABLE
 // ============================================================
 app.get("/api/point-table", async (req, res) => {
-try {
-const standings = await prisma.departmentStanding.findMany({
-include: {
-department: {
-select: {
-id: true,
-name: true,
-code: true,
-},
-},
-},
-orderBy: [
-{
-points: "desc",
-},
-{
-gold: "desc",
-},
-{
-silver: "desc",
-},
-{
-bronze: "desc",
-},
-],
-});
-res.json({
-success: true,
-count: standings.length,
-data: standings,
-});
-} catch (error) {
-console.error("Error fetching point table:", error);
-res.status(500).json({
-success: false,
-message: "Failed to fetch point table",
-});
-}
+  try {
+    res.set({
+      "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+      "Pragma": "no-cache",
+      "Expires": "0",
+    });
+    const year = req.query.year || "2026-27";
+    await recalculateDepartmentStandings(prisma, year);
+    const standings = await prisma.departmentStanding.findMany({
+      include: {
+        department: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+          },
+        },
+      },
+      orderBy: [
+        {
+          points: "desc",
+        },
+        {
+          gold: "desc",
+        },
+        {
+          silver: "desc",
+        },
+        {
+          bronze: "desc",
+        },
+        {
+          department: {
+            name: "asc",
+          },
+        },
+      ],
+    });
+
+    const compResults = await prisma.competitionResult.findMany({
+      where: { year },
+      include: {
+        entry: {
+          select: { departmentId: true },
+        },
+      },
+    });
+
+    const deptMedalPts = {};
+    for (const r of compResults) {
+      const dId = r.entry?.departmentId;
+      if (!dId) continue;
+      if (!deptMedalPts[dId]) {
+        deptMedalPts[dId] = { goldPoints: 0, silverPoints: 0, bronzePoints: 0 };
+      }
+      const pts = Number(r.pointsAwarded || 0);
+      if (r.medal === "GOLD") deptMedalPts[dId].goldPoints += pts;
+      else if (r.medal === "SILVER") deptMedalPts[dId].silverPoints += pts;
+      else if (r.medal === "BRONZE") deptMedalPts[dId].bronzePoints += pts;
+    }
+
+    const mapped = standings.map((s, idx) => ({
+      ...s,
+      rank: idx + 1,
+      totalPoints: s.points,
+      points: s.points,
+      goldPoints: deptMedalPts[s.departmentId]?.goldPoints || 0,
+      silverPoints: deptMedalPts[s.departmentId]?.silverPoints || 0,
+      bronzePoints: deptMedalPts[s.departmentId]?.bronzePoints || 0,
+      competitionPoints: s.competitionPoints ?? 0,
+      manualPoints: s.manualPoints ?? 0,
+    }));
+
+    res.json({
+      success: true,
+      count: mapped.length,
+      data: mapped,
+    });
+  } catch (error) {
+    console.error("Error fetching point table:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch point table",
+    });
+  }
 });
 app.post("/api/point-table/initialize", requireAdmin, async (req, res) => {
 try {
@@ -470,16 +791,143 @@ app.post("/api/point-table/recalculate", requireAdmin, async (req, res) => {
         { gold: "desc" },
         { silver: "desc" },
         { bronze: "desc" },
+        { department: { name: "asc" } },
       ],
     });
+    const mapped = standings.map((s, idx) => ({
+      ...s,
+      rank: idx + 1,
+      totalPoints: s.points,
+      points: s.points,
+      competitionPoints: s.competitionPoints ?? 0,
+      manualPoints: s.manualPoints ?? 0,
+    }));
     res.json({
       success: true,
       message: "Point table recalculated successfully from official results",
-      data: standings,
+      data: mapped,
     });
   } catch (error) {
     console.error("Error recalculating point table:", error);
     res.status(500).json({ success: false, message: "Failed to recalculate point table", error: error.message });
+  }
+});
+
+// ============================================================
+// POINT SCHEMES CONFIGURATION ENDPOINTS - ADMIN
+// ============================================================
+app.get("/api/point-schemes", async (req, res) => {
+  try {
+    const year = req.query.year || "2026-27";
+    const schemes = await prisma.pointScheme.findMany({
+      where: { year },
+      include: {
+        category: {
+          select: {
+            id: true,
+            name: true,
+            sportId: true,
+            sport: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [
+        { category: { sport: { name: "asc" } } },
+        { category: { name: "asc" } },
+      ],
+    });
+    res.json({ success: true, count: schemes.length, data: schemes });
+  } catch (err) {
+    console.error("Error fetching point schemes:", err);
+    res.status(500).json({ success: false, message: "Failed to fetch point schemes" });
+  }
+});
+
+app.put("/api/point-schemes/:categoryId", requireAdmin, async (req, res) => {
+  try {
+    const categoryId = Number(req.params.categoryId);
+    const { goldPoints, silverPoints, bronzePoints, year = "2026-27" } = req.body;
+
+    if (!categoryId || isNaN(categoryId)) {
+      return res.status(400).json({ success: false, message: "Valid categoryId required" });
+    }
+
+    const goldVal = goldPoints !== undefined ? Number(goldPoints) : 5;
+    const silverVal = silverPoints !== undefined ? Number(silverPoints) : 3;
+    const bronzeVal = bronzePoints !== undefined ? Number(bronzePoints) : 1;
+
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Upsert PointScheme
+      const updatedScheme = await tx.pointScheme.upsert({
+        where: {
+          categoryId_year: { categoryId, year },
+        },
+        update: {
+          goldPoints: goldVal,
+          silverPoints: silverVal,
+          bronzePoints: bronzeVal,
+        },
+        create: {
+          categoryId,
+          year,
+          goldPoints: goldVal,
+          silverPoints: silverVal,
+          bronzePoints: bronzeVal,
+        },
+        include: {
+          category: { include: { sport: true } },
+        },
+      });
+
+      // 2. Retroactively update existing competitionResults for this category
+      await tx.competitionResult.updateMany({
+        where: { categoryId, year, position: 1 },
+        data: { pointsAwarded: goldVal },
+      });
+      await tx.competitionResult.updateMany({
+        where: { categoryId, year, position: 2 },
+        data: { pointsAwarded: silverVal },
+      });
+      await tx.competitionResult.updateMany({
+        where: { categoryId, year, position: 3 },
+        data: { pointsAwarded: bronzeVal },
+      });
+
+      // 3. Recalculate standings
+      await recalculateDepartmentStandings(tx, year);
+
+      // 4. Audit log
+      await logAudit(tx, {
+        action: "POINT_SCHEME_UPDATE",
+        category: updatedScheme.category?.name,
+        entityType: "Category",
+        entityId: categoryId,
+        details: {
+          sport: updatedScheme.category?.sport?.name,
+          goldPoints: goldVal,
+          silverPoints: silverVal,
+          bronzePoints: bronzeVal,
+        },
+        reason: `Point scheme updated for ${updatedScheme.category?.name || categoryId}`,
+        adminUser: req.admin?.role || "admin",
+      });
+
+      return updatedScheme;
+    });
+
+    res.json({
+      success: true,
+      message: `Points scheme updated successfully for ${result.category?.name || 'category'} (Gold: ${goldVal}, Silver: ${silverVal}, Bronze: ${bronzeVal})`,
+      data: result,
+    });
+  } catch (err) {
+    console.error("Error updating point scheme:", err);
+    res.status(500).json({ success: false, message: "Failed to update point scheme", error: err.message });
   }
 });
 
@@ -1322,11 +1770,19 @@ message: "Category not found",
 });
 }
 // --------------------------------------------------------
-// REGISTRATION CONTROL
+// REGISTRATION CONTROL (Admins bypass registration closed)
 // --------------------------------------------------------
-const registrationStatus =
-getRegistrationStatus(category);
-if (registrationStatus === "CLOSED") {
+let isAdminUser = false;
+const authHeader = req.headers.authorization;
+if (authHeader && authHeader.startsWith("Bearer ")) {
+  try {
+    const decoded = jwt.verify(authHeader.split(" ")[1], JWT_SECRET);
+    if (decoded && decoded.role === "admin") isAdminUser = true;
+  } catch (e) {}
+}
+
+const registrationStatus = getRegistrationStatus(category);
+if (registrationStatus === "CLOSED" && !isAdminUser) {
 return res.status(403).json({
 success: false,
 message:
@@ -1517,6 +1973,7 @@ if (!currentCategory) {
 throw new Error("CATEGORY_NOT_FOUND");
 }
 if (
+!isAdminUser &&
 getRegistrationStatus(currentCategory) ===
 "CLOSED"
 ) {
@@ -2614,6 +3071,109 @@ message:
 });
 }
 });
+
+// ============================================================
+// RESCHEDULE MATCH - ADMIN
+// ============================================================
+app.post("/api/matches/:matchId/reschedule", requireAdmin, async (req, res) => {
+  try {
+    const matchId = Number(req.params.matchId);
+    if (!Number.isInteger(matchId)) {
+      return res.status(400).json({ success: false, message: "Invalid match ID" });
+    }
+
+    const existingMatch = await prisma.match.findUnique({
+      where: { id: matchId },
+      include: { category: { include: { sport: true } }, entryA: true, entryB: true },
+    });
+    if (!existingMatch) {
+      return res.status(404).json({ success: false, message: "Match not found" });
+    }
+
+    const { scheduledAt, venue, confirmLiveReschedule, reason } = req.body;
+
+    if (existingMatch.status === "LIVE" && confirmLiveReschedule !== true) {
+      return res.status(400).json({
+        success: false,
+        requireConfirmation: true,
+        message: "This match is currently LIVE. Rescheduling a live match requires explicit administrator confirmation.",
+      });
+    }
+
+    const updateData = {};
+    if (scheduledAt !== undefined) {
+      if (scheduledAt === null || scheduledAt === "") {
+        updateData.scheduledAt = null;
+      } else {
+        const date = new Date(scheduledAt);
+        if (Number.isNaN(date.getTime())) {
+          return res.status(400).json({ success: false, message: "Invalid scheduledAt date/time format" });
+        }
+        updateData.scheduledAt = date;
+      }
+    }
+
+    if (venue !== undefined) {
+      updateData.venue = venue === null ? null : String(venue).trim();
+    }
+
+    // Venue conflict detection (within 30 mins window on same venue)
+    let conflictWarning = null;
+    const targetVenue = updateData.venue !== undefined ? updateData.venue : existingMatch.venue;
+    const targetDate = updateData.scheduledAt !== undefined ? updateData.scheduledAt : existingMatch.scheduledAt;
+
+    if (targetVenue && targetDate) {
+      const windowStart = new Date(targetDate.getTime() - 30 * 60 * 1000);
+      const windowEnd = new Date(targetDate.getTime() + 30 * 60 * 1000);
+      const conflict = await prisma.match.findFirst({
+        where: {
+          id: { not: matchId },
+          venue: targetVenue,
+          scheduledAt: { gte: windowStart, lte: windowEnd },
+          status: { in: ["UPCOMING", "LIVE"] },
+        },
+        include: { category: { include: { sport: true } } },
+      });
+      if (conflict) {
+        conflictWarning = `Note: Potential court conflict with match #${conflict.matchNumber || conflict.id} (${conflict.category?.sport?.name || ""} - ${conflict.category?.name || ""}) scheduled at ${targetVenue}.`;
+      }
+    }
+
+    const updatedMatch = await prisma.match.update({
+      where: { id: matchId },
+      data: updateData,
+      include: {
+        sport: true,
+        category: true,
+        round: true,
+        entryA: true,
+        entryB: true,
+        score: true,
+      },
+    });
+
+    await logAudit(prisma, {
+      action: "MATCH_RESCHEDULE",
+      category: existingMatch.category?.name,
+      entityType: "Match",
+      entityId: matchId,
+      oldValue: { scheduledAt: existingMatch.scheduledAt, venue: existingMatch.venue },
+      newValue: { scheduledAt: updatedMatch.scheduledAt, venue: updatedMatch.venue },
+      reason: reason ? String(reason).trim() : "Match rescheduled by admin",
+      adminUser: req.admin?.role || "admin",
+    });
+
+    res.json({
+      success: true,
+      message: `Match schedule updated successfully${conflictWarning ? `. ${conflictWarning}` : "."}`,
+      conflictWarning,
+      data: updatedMatch,
+    });
+  } catch (error) {
+    console.error("Reschedule error:", error);
+    res.status(500).json({ success: false, message: "Failed to reschedule match: " + error.message });
+  }
+});
 // ============================================================
 // START MATCH
 // ============================================================
@@ -2860,449 +3420,256 @@ scoreA,
 scoreB,
 detail,
 } = req.body;
-// --------------------------------------------------------
-// VALIDATE WINNER
-// --------------------------------------------------------
-if (
-winnerEntryId === undefined ||
-winnerEntryId === null ||
-winnerEntryId === ""
-) {
-return res.status(400).json({
-success: false,
-message: "winnerEntryId is required",
-});
-}
-const winnerId = Number(winnerEntryId);
-if (!Number.isInteger(winnerId)) {
-return res.status(400).json({
-success: false,
-message: "Invalid winnerEntryId",
-});
-}
-// --------------------------------------------------------
-// FETCH MATCH
-// --------------------------------------------------------
-const match = await prisma.match.findUnique({
-where: {
-id: matchId,
-},
-include: {
-sport: true,
-category: {
-include: {
-sport: true,
-},
-},
-round: {
-include: {
-draw: true,
-},
-},
-entryA: {
-include: {
-department: true,
-},
-},
-entryB: {
-include: {
-department: true,
-},
-},
-winnerEntry: true,
-score: true,
-nextMatch: true,
-previousMatches: true,
-},
-});
-if (!match) {
-return res.status(404).json({
-success: false,
-message: "Match not found",
-});
-}
-// --------------------------------------------------------
-// VALIDATE MATCH STATE
-// --------------------------------------------------------
-const isAlreadyCompleted = match.status === "COMPLETED";
-const previousWinnerId = match.winnerEntryId;
-const previousLoserId =
-  previousWinnerId && match.entryAId && match.entryBId
-    ? previousWinnerId === match.entryAId
-      ? match.entryBId
-      : match.entryAId
-    : null;
-if (match.status === "COMPLETED" && req.body.allowOverride === false) {
-return res.status(400).json({
-success: false,
-message: "Match is already completed",
-});
-}
-if (match.status === "CANCELLED") {
-return res.status(400).json({
-success: false,
-message:
-"Cancelled match cannot be completed",
-});
-}
-if (!match.entryAId || !match.entryBId) {
-return res.status(400).json({
-success: false,
-message:
-"Both entries must be available before completing the match",
-});
-}
-if (
-winnerId !== match.entryAId &&
-winnerId !== match.entryBId
-) {
-return res.status(400).json({
-success: false,
-message:
-"Winner must be one of the match entries",
-});
-}
-// --------------------------------------------------------
-// LOSER
-// --------------------------------------------------------
-const loserId =
-winnerId === match.entryAId
-? match.entryBId
-: match.entryAId;
-// --------------------------------------------------------
-// MATCH TYPE
-// --------------------------------------------------------
-const isBronzeMatch =
-match.matchNumber === "Bronze Match";
-const isFinal =
-match.round?.name === "Final" &&
-!isBronzeMatch;
-const isSemiFinal =
-match.round?.name === "Semi Final" &&
-!isBronzeMatch;
-// ========================================================
-// TRANSACTION
-// ========================================================
-const result = await prisma.$transaction(
-async (tx) => {
-// ----------------------------------------------------
-// 1. SAVE SCORE
-// ----------------------------------------------------
-await tx.matchScore.upsert({
-where: {
-matchId,
-},
-create: {
-matchId,
-scoreA:
-scoreA !== undefined &&
-scoreA !== null
-? String(scoreA)
-: null,
-scoreB:
-scoreB !== undefined &&
-scoreB !== null
-? String(scoreB)
-: null,
-detail:
-detail !== undefined &&
-detail !== null
-? String(detail)
-: null,
-winnerTeam: String(winnerId),
-},
-update: {
-...(scoreA !== undefined && {
-scoreA: String(scoreA),
-}),
-...(scoreB !== undefined && {
-scoreB: String(scoreB),
-}),
-...(detail !== undefined && {
-detail: String(detail),
-}),
-winnerTeam: String(winnerId),
-},
-});
-// ----------------------------------------------------
-// 2. COMPLETE MATCH
-// ----------------------------------------------------
-const completedMatch =
-await tx.match.update({
-where: {
-id: matchId,
-},
-data: {
-status: "COMPLETED",
-winnerEntryId: winnerId,
-},
-include: {
-sport: true,
-category: true,
-round: true,
-entryA: {
-include: {
-department: true,
-},
-},
-entryB: {
-include: {
-department: true,
-},
-},
-winnerEntry: {
-include: {
-department: true,
-},
-},
-score: true,
-nextMatch: true,
-},
-});
-// ====================================================
-// 3. NORMAL MATCH → NEXT ROUND
-// ====================================================
-if (
-!isSemiFinal &&
-!isFinal &&
-!isBronzeMatch &&
-match.nextMatchId
-) {
-const nextMatch =
-await tx.match.findUnique({
-where: {
-id: match.nextMatchId,
-},
-});
-if (nextMatch) {
-const updateData = {};
-if (previousWinnerId && nextMatch.entryAId === previousWinnerId) {
-updateData.entryAId = winnerId;
-} else if (previousWinnerId && nextMatch.entryBId === previousWinnerId) {
-updateData.entryBId = winnerId;
-} else if (!nextMatch.entryAId) {
-updateData.entryAId = winnerId;
-} else if (!nextMatch.entryBId) {
-updateData.entryBId = winnerId;
-}
-if (
-Object.keys(updateData).length > 0
-) {
-await tx.match.update({
-where: {
-id: nextMatch.id,
-},
-data: updateData,
-});
-}
-}
-}
-// ====================================================
-// 4. SEMI FINAL
-//
-// Winner → Final
-// Loser → Bronze Match
-// ====================================================
-if (isSemiFinal) {
-// --------------------------------------------------
-// WINNER → FINAL
-// --------------------------------------------------
-if (match.nextMatchId) {
-const finalMatch =
-await tx.match.findUnique({
-where: {
-id: match.nextMatchId,
-},
-});
-if (finalMatch) {
-const finalUpdate = {};
-if (previousWinnerId && finalMatch.entryAId === previousWinnerId) {
-finalUpdate.entryAId = winnerId;
-} else if (previousWinnerId && finalMatch.entryBId === previousWinnerId) {
-finalUpdate.entryBId = winnerId;
-} else if (!finalMatch.entryAId) {
-finalUpdate.entryAId = winnerId;
-} else if (!finalMatch.entryBId) {
-finalUpdate.entryBId = winnerId;
-}
-if (
-Object.keys(finalUpdate).length > 0
-) {
-await tx.match.update({
-where: {
-id: finalMatch.id,
-},
-data: finalUpdate,
-});
-}
-}
-}
-// --------------------------------------------------
-// LOSER → BRONZE MATCH
-// --------------------------------------------------
-const bronzeMatch =
-await tx.match.findFirst({
-where: {
-categoryId: match.categoryId,
-matchNumber: "Bronze Match",
-},
-});
-if (bronzeMatch) {
-const bronzeUpdate = {};
-if (previousLoserId && bronzeMatch.entryAId === previousLoserId) {
-bronzeUpdate.entryAId = loserId;
-} else if (previousLoserId && bronzeMatch.entryBId === previousLoserId) {
-bronzeUpdate.entryBId = loserId;
-} else if (!bronzeMatch.entryAId) {
-bronzeUpdate.entryAId = loserId;
-} else if (!bronzeMatch.entryBId) {
-bronzeUpdate.entryBId = loserId;
-}
-if (
-Object.keys(bronzeUpdate).length > 0
-) {
-await tx.match.update({
-where: {
-id: bronzeMatch.id,
-},
-data: bronzeUpdate,
-});
-}
-}
-}
-// ============================================================
-// 5. GET POINT SCHEME
-// ============================================================
-const pointScheme =
-await tx.pointScheme.findFirst({
-where: {
-categoryId: match.categoryId,
-year: "2026-27",
-},
-orderBy: {
-id: "desc",
-},
-});
-const goldPoints =
-Number(pointScheme?.goldPoints || 0);
-const silverPoints =
-Number(pointScheme?.silverPoints || 0);
-const bronzePoints =
-Number(pointScheme?.bronzePoints || 0);
-// ============================================================
-// 6. SAVE COMPETITION RESULTS
-//
-// CompetitionResult is now the source of truth.
-// DepartmentStanding is recalculated afterwards.
-// ============================================================
-const resultYear = "2026-27";
-// ------------------------------------------------------------
-// FINAL → GOLD + SILVER
-// ------------------------------------------------------------
-if (isFinal) {
-const winnerEntry =
-await tx.competitionEntry.findUnique({
-where: {
-id: winnerId,
-},
-select: {
-id: true,
-departmentId: true,
-},
-});
-const loserEntry =
-await tx.competitionEntry.findUnique({
-where: {
-id: loserId,
-},
-select: {
-id: true,
-departmentId: true,
-},
-});
-if (!winnerEntry || !loserEntry) {
-throw new Error(
-"Unable to find final participants"
-);
-}
-// GOLD
-await saveCompetitionResult(tx, {
-categoryId: match.categoryId,
-entryId: winnerEntry.id,
-position: 1,
-medal: "GOLD",
-pointsAwarded: goldPoints,
-year: resultYear,
-});
-// SILVER
-await saveCompetitionResult(tx, {
-categoryId: match.categoryId,
-entryId: loserEntry.id,
-position: 2,
-medal: "SILVER",
-pointsAwarded: silverPoints,
-year: resultYear,
-});
-}
-// ------------------------------------------------------------
-// BRONZE MATCH → BRONZE
-// ------------------------------------------------------------
-if (isBronzeMatch) {
-const bronzeEntry =
-await tx.competitionEntry.findUnique({
-where: {
-id: winnerId,
-},
-select: {
-id: true,
-departmentId: true,
-},
-});
-if (!bronzeEntry) {
-throw new Error(
-"Unable to find bronze winner"
-);
-}
-await saveCompetitionResult(tx, {
-categoryId: match.categoryId,
-entryId: bronzeEntry.id,
-position: 3,
-medal: "BRONZE",
-pointsAwarded: bronzePoints,
-year: resultYear,
-});
-}
-// ============================================================
-// 7. RECALCULATE DEPARTMENT STANDINGS
-// ============================================================
-await recalculateDepartmentStandings(
-tx,
-resultYear
-);
-return completedMatch;
-}
-);
-// ========================================================
-// RESPONSE
-// ========================================================
-return res.json({
-success: true,
-message:
-"Match completed successfully",
-data: {
-match: result,
-winnerEntryId: winnerId,
-loserEntryId: loserId,
-result:
-isFinal
-? "GOLD_SILVER"
-: isBronzeMatch
-? "BRONZE"
-: isSemiFinal
-? "SEMIFINAL"
-: "NEXT_ROUND",
-},
-});
+    // --------------------------------------------------------
+    // FETCH MATCH
+    // --------------------------------------------------------
+    const match = await prisma.match.findUnique({
+      where: {
+        id: matchId,
+      },
+      include: {
+        sport: true,
+        category: {
+          include: {
+            sport: true,
+          },
+        },
+        round: {
+          include: {
+            draw: true,
+          },
+        },
+        entryA: {
+          include: {
+            department: true,
+          },
+        },
+        entryB: {
+          include: {
+            department: true,
+          },
+        },
+        winnerEntry: true,
+        score: true,
+        nextMatch: true,
+        previousMatches: true,
+      },
+    });
+
+    if (!match) {
+      return res.status(404).json({
+        success: false,
+        message: "Match not found",
+      });
+    }
+
+    if (match.status === "COMPLETED" && req.body.allowOverride === false) {
+      return res.status(400).json({
+        success: false,
+        message: "Match is already completed",
+      });
+    }
+
+    if (match.status === "CANCELLED") {
+      return res.status(400).json({
+        success: false,
+        message: "Cancelled match cannot be completed",
+      });
+    }
+
+    if (!match.entryAId || !match.entryBId) {
+      return res.status(400).json({
+        success: false,
+        message: "Both entries must be available before completing the match",
+      });
+    }
+
+    // --------------------------------------------------------
+    // MATCH TYPE
+    // --------------------------------------------------------
+    const isBronzeMatch =
+      match.matchNumber === "Bronze Match" ||
+      match.matchNumber?.toLowerCase().includes("bronze") ||
+      match.matchNumber?.toLowerCase().includes("third");
+
+    const isFinal =
+      !isBronzeMatch &&
+      (match.matchNumber === "Final" ||
+        match.matchNumber?.toLowerCase() === "final" ||
+        match.round?.name === "Final" ||
+        (match.round?.name?.includes("Final") && !match.round?.name?.includes("Semi")));
+
+    const isSemiFinal =
+      !isBronzeMatch &&
+      !isFinal &&
+      (match.matchNumber?.startsWith("SF") ||
+        match.matchNumber?.toLowerCase().includes("semi") ||
+        match.round?.name?.toLowerCase().includes("semi"));
+
+    const isGroupMatch =
+      !isBronzeMatch &&
+      !isFinal &&
+      !isSemiFinal &&
+      (match.matchNumber?.startsWith("Group") ||
+        match.round?.name?.toLowerCase().includes("group"));
+
+    // --------------------------------------------------------
+    // VALIDATE WINNER / DRAW
+    // --------------------------------------------------------
+    const isDrawRequested =
+      req.body.isDraw === true ||
+      winnerEntryId === "DRAW" ||
+      winnerEntryId === "draw" ||
+      (winnerEntryId === null &&
+        scoreA !== undefined &&
+        scoreB !== undefined &&
+        String(scoreA).trim() === String(scoreB).trim());
+
+    let cleanWinnerId = null;
+
+    if (isDrawRequested) {
+      if (!isGroupMatch) {
+        return res.status(400).json({
+          success: false,
+          message: "Knockout matches cannot end in a draw. A winner is required.",
+        });
+      }
+      cleanWinnerId = null;
+    } else {
+      if (
+        winnerEntryId === undefined ||
+        winnerEntryId === null ||
+        winnerEntryId === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "winnerEntryId is required",
+        });
+      }
+
+      cleanWinnerId = Number(winnerEntryId);
+      if (!Number.isInteger(cleanWinnerId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid winnerEntryId",
+        });
+      }
+
+      if (
+        cleanWinnerId !== match.entryAId &&
+        cleanWinnerId !== match.entryBId
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Winner must be one of the match entries",
+        });
+      }
+    }
+
+    const loserId =
+      cleanWinnerId === null
+        ? null
+        : cleanWinnerId === match.entryAId
+        ? match.entryBId
+        : match.entryAId;
+
+    // ========================================================
+    // TRANSACTION
+    // ========================================================
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Save score
+      await tx.matchScore.upsert({
+        where: {
+          matchId,
+        },
+        create: {
+          matchId,
+          scoreA:
+            scoreA !== undefined && scoreA !== null ? String(scoreA) : null,
+          scoreB:
+            scoreB !== undefined && scoreB !== null ? String(scoreB) : null,
+          detail:
+            detail !== undefined && detail !== null ? String(detail) : null,
+          winnerTeam: cleanWinnerId ? String(cleanWinnerId) : (isDrawRequested ? "DRAW" : null),
+        },
+        update: {
+          ...(scoreA !== undefined && {
+            scoreA: String(scoreA),
+          }),
+          ...(scoreB !== undefined && {
+            scoreB: String(scoreB),
+          }),
+          ...(detail !== undefined && {
+            detail: String(detail),
+          }),
+          winnerTeam: cleanWinnerId ? String(cleanWinnerId) : (isDrawRequested ? "DRAW" : null),
+        },
+      });
+
+      // 2. Complete match
+      const completedMatch = await tx.match.update({
+        where: {
+          id: matchId,
+        },
+        data: {
+          status: "COMPLETED",
+          winnerEntryId: cleanWinnerId,
+        },
+        include: {
+          sport: true,
+          category: true,
+          round: true,
+          entryA: {
+            include: {
+              department: true,
+            },
+          },
+          entryB: {
+            include: {
+              department: true,
+            },
+          },
+          winnerEntry: {
+            include: {
+              department: true,
+            },
+          },
+          score: true,
+          nextMatch: true,
+        },
+      });
+
+      // 3. Automated progression across tournament stages
+      await syncTournamentProgression(tx, match.categoryId, matchId);
+
+      // 4. Recalculate Department Standings
+      await recalculateDepartmentStandings(tx, "2026-27");
+
+      return completedMatch;
+    });
+
+    // ========================================================
+    // RESPONSE
+    // ========================================================
+    return res.json({
+      success: true,
+      message: "Match completed successfully",
+      data: {
+        match: result,
+        winnerEntryId: cleanWinnerId,
+        loserEntryId: loserId,
+        isDraw: cleanWinnerId === null,
+        result: isFinal
+          ? "GOLD_SILVER"
+          : isBronzeMatch
+          ? "BRONZE"
+          : isSemiFinal
+          ? "SEMIFINAL"
+          : isGroupMatch
+          ? "GROUP_STAGE"
+          : "NEXT_ROUND",
+      },
+    });
 } catch (error) {
 console.error(
 "COMPLETE MATCH ERROR:",
@@ -3317,332 +3684,122 @@ error: error.message,
 }
 }
 );
-// ============================================================
-// DRAW HELPERS
-// ============================================================
-function shuffleArray(array) {
-const result = [...array];
-for (let i = result.length - 1; i > 0; i--) {
-const j = Math.floor(
-Math.random() * (i + 1)
-);
-[result[i], result[j]] = [
-result[j],
-result[i],
-];
-}
-return result;
-}
-// ------------------------------------------------------------
-// NEXT POWER OF TWO
-// ------------------------------------------------------------
-function nextPowerOfTwo(number) {
-let power = 1;
-while (power < number) {
-power *= 2;
-}
-return power;
-}
-// ------------------------------------------------------------
-// ROUND NAME
-// ------------------------------------------------------------
-function getRoundName(matchCount) {
-if (matchCount === 1) {
-return "Final";
-}
-if (matchCount === 2) {
-return "Semi Final";
-}
-if (matchCount === 4) {
-return "Quarter Final";
-}
-if (matchCount === 8) {
-return "Round of 16";
-}
-if (matchCount === 16) {
-return "Round of 32";
-}
-if (matchCount === 32) {
-return "Round of 64";
-}
-return `Round of ${matchCount * 2}`;
-}
-// ------------------------------------------------------------
-// DEPARTMENT-AWARE PAIRING
-// ------------------------------------------------------------
-function createDepartmentAwarePairs(entries) {
-const remaining =
-shuffleArray(entries);
-const pairs = [];
-while (remaining.length >= 2) {
-const first =
-remaining.shift();
-let opponentIndex =
-remaining.findIndex(
-(entry) =>
-entry.departmentId !==
-first.departmentId
-);
-// If no different department exists,
-// same department is allowed.
-if (opponentIndex === -1) {
-opponentIndex = 0;
-}
-const second =
-remaining.splice(
-opponentIndex,
-1
-)[0];
-pairs.push([
-first,
-second,
-]);
-}
-if (remaining.length === 1) {
-pairs.push([
-remaining[0],
-null,
-]);
-}
-return pairs;
-}
-// ------------------------------------------------------------
-// DISTRIBUTE BYES
-//
-// Instead of putting all empty slots at the end,
-// BYEs are distributed through the bracket.
-//
-// Example:
-//
-// 60 entries
-// 64 bracket slots
-// 4 BYEs
-//
-// Result:
-// 30 real first-round matches
-// + 4 BYE positions
-//
-// No unnecessary empty R1 matches.
-// ------------------------------------------------------------
-function getKnockoutRoundName(participantCount, roundNo = 1) {
-if (participantCount === 2) return "Final";
-if (participantCount <= 4 && participantCount > 2) return "Semi Final";
-if (participantCount <= 8 && participantCount > 4) return "Quarter Final";
-return `Round ${roundNo}`;
-}
-
-function createFirstRoundPairs(entries) {
-return createDepartmentAwarePairs(entries);
-}
 
 // ============================================================
-// AUTOMATIC KNOCKOUT TOURNAMENT ADVANCEMENT
+// CORRECT MATCH RESULT - ADMIN
+// ============================================================
+app.post("/api/matches/:matchId/correct-result", requireAdmin, async (req, res) => {
+  try {
+    const matchId = Number(req.params.matchId);
+    if (!Number.isInteger(matchId)) {
+      return res.status(400).json({ success: false, message: "Invalid match ID" });
+    }
+    const { winnerEntryId, scoreA, scoreB, detail, reason } = req.body;
+    const existingMatch = await prisma.match.findUnique({
+      where: { id: matchId },
+      include: {
+        score: true,
+        category: { include: { sport: true } },
+        entryA: { include: { department: true } },
+        entryB: { include: { department: true } },
+      },
+    });
+    if (!existingMatch) {
+      return res.status(404).json({ success: false, message: "Match not found" });
+    }
+
+    const cleanWinnerId = (winnerEntryId !== undefined && winnerEntryId !== null && winnerEntryId !== "" && winnerEntryId !== "DRAW")
+      ? Number(winnerEntryId)
+      : null;
+
+    if (cleanWinnerId && cleanWinnerId !== existingMatch.entryAId && cleanWinnerId !== existingMatch.entryBId) {
+      return res.status(400).json({ success: false, message: "Winner must be entryA or entryB" });
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Update score
+      await tx.matchScore.upsert({
+        where: { matchId },
+        create: {
+          matchId,
+          scoreA: scoreA !== undefined && scoreA !== null ? String(scoreA) : null,
+          scoreB: scoreB !== undefined && scoreB !== null ? String(scoreB) : null,
+          detail: detail !== undefined && detail !== null ? String(detail) : null,
+          winnerTeam: cleanWinnerId ? String(cleanWinnerId) : null,
+        },
+        update: {
+          ...(scoreA !== undefined && { scoreA: String(scoreA) }),
+          ...(scoreB !== undefined && { scoreB: String(scoreB) }),
+          ...(detail !== undefined && { detail: String(detail) }),
+          winnerTeam: cleanWinnerId ? String(cleanWinnerId) : null,
+        },
+      });
+
+      // 2. Update match status & winner
+      const updated = await tx.match.update({
+        where: { id: matchId },
+        data: {
+          status: "COMPLETED",
+          winnerEntryId: cleanWinnerId,
+        },
+        include: {
+          sport: true,
+          category: true,
+          round: true,
+          entryA: { include: { department: true } },
+          entryB: { include: { department: true } },
+          winnerEntry: { include: { department: true } },
+          score: true,
+        },
+      });
+
+      // 3. Sync progression
+      await syncTournamentProgression(tx, existingMatch.categoryId, matchId);
+
+      // 4. Recalculate standings
+      await recalculateDepartmentStandings(tx, "2026-27");
+
+      // 5. Audit log
+      await logAudit(tx, {
+        action: "MATCH_RESULT_CORRECTION",
+        category: existingMatch.category?.name,
+        entityType: "Match",
+        entityId: matchId,
+        oldValue: {
+          winner: existingMatch.winnerEntryId,
+          scoreA: existingMatch.score?.scoreA,
+          scoreB: existingMatch.score?.scoreB,
+        },
+        newValue: {
+          winner: cleanWinnerId,
+          scoreA,
+          scoreB,
+          detail,
+        },
+        reason: reason ? String(reason).trim() : "Match score and result corrected by administrator",
+        adminUser: req.admin?.role || "admin",
+      });
+
+      return updated;
+    });
+
+    res.json({
+      success: true,
+      message: `Match #${matchId} result corrected and championship standings recalculated!`,
+      data: result,
+    });
+  } catch (err) {
+    console.error("Correct match result error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+// ============================================================
+// AUTOMATIC TOURNAMENT ADVANCEMENT
 // ============================================================
 async function advanceKnockoutTournament(tx, categoryId) {
-const draw = await tx.draw.findFirst({
-where: { categoryId },
-orderBy: { id: "desc" },
-include: {
-category: { include: { sport: true } },
-rounds: {
-orderBy: { roundNo: "asc" },
-include: { matches: { orderBy: { id: "asc" } } },
-},
-},
-});
-if (!draw || !draw.rounds || draw.rounds.length === 0) return null;
-
-const currentRound = draw.rounds[draw.rounds.length - 1];
-const matches = currentRound.matches;
-
-const allCompleted = matches.length > 0 && matches.every((m) => m.status === "COMPLETED" && (m.winnerEntryId || m.isBye));
-if (!allCompleted) {
-return { advanced: false, reason: "Matches in current round still in progress" };
-}
-
-const isFinalRound = currentRound.name === "Final";
-if (isFinalRound) {
-const finalMatch = matches.find((m) => m.matchNumber?.includes("Final") || (!m.matchNumber?.includes("Bronze") && !m.isBye));
-const bronzeMatch = matches.find((m) => m.matchNumber === "Bronze Match");
-
-if (finalMatch && finalMatch.status === "COMPLETED" && finalMatch.winnerEntryId) {
-if (bronzeMatch && bronzeMatch.status !== "COMPLETED") {
-return { advanced: false, reason: "Bronze match not yet completed" };
-}
-
-const winnerId = finalMatch.winnerEntryId;
-const loserId = finalMatch.winnerEntryId === finalMatch.entryAId ? finalMatch.entryBId : finalMatch.entryAId;
-const bronzeWinnerId = bronzeMatch && bronzeMatch.status === "COMPLETED" ? bronzeMatch.winnerEntryId : null;
-
-const pointScheme = await tx.pointScheme.findFirst({
-where: { categoryId, year: "2026-27" },
-orderBy: { id: "desc" },
-});
-const goldPoints = Number(pointScheme?.goldPoints ?? 5);
-const silverPoints = Number(pointScheme?.silverPoints ?? 3);
-const bronzePoints = Number(pointScheme?.bronzePoints ?? 1);
-
-if (winnerId) {
-await saveCompetitionResult(tx, {
-categoryId,
-entryId: winnerId,
-position: 1,
-medal: "GOLD",
-pointsAwarded: goldPoints,
-year: "2026-27",
-});
-}
-if (loserId) {
-await saveCompetitionResult(tx, {
-categoryId,
-entryId: loserId,
-position: 2,
-medal: "SILVER",
-pointsAwarded: silverPoints,
-year: "2026-27",
-});
-}
-if (bronzeWinnerId) {
-await saveCompetitionResult(tx, {
-categoryId,
-entryId: bronzeWinnerId,
-position: 3,
-medal: "BRONZE",
-pointsAwarded: bronzePoints,
-year: "2026-27",
-});
-}
-
-await recalculateDepartmentStandings(tx, "2026-27");
-await tx.draw.update({
-where: { id: draw.id },
-data: { status: "COMPLETED" },
-});
-
-await logAudit(tx, {
-action: "TOURNAMENT_COMPLETED",
-category: draw.category.name,
-entityType: "Draw",
-entityId: draw.id,
-details: { goldEntryId: winnerId, silverEntryId: loserId, bronzeEntryId: bronzeWinnerId },
-reason: "Final and Bronze matches finalized; podium declared",
-});
-
-return { advanced: true, completed: true };
-}
-return { advanced: false, reason: "Final match not yet completed" };
-}
-
-const advancingWinners = matches.map((m) => m.winnerEntryId).filter(Boolean);
-const advancingCount = advancingWinners.length;
-
-if (advancingCount <= 1) {
-return { advanced: false, completed: true };
-}
-
-if (advancingCount === 2) {
-const playedMatches = matches.filter((m) => !m.isBye && m.entryAId && m.entryBId);
-let losers = [];
-if (playedMatches.length === 2) {
-losers = playedMatches.map((m) => (m.winnerEntryId === m.entryAId ? m.entryBId : m.entryAId)).filter(Boolean);
-}
-
-const nextRoundNo = currentRound.roundNo + 1;
-const finalRound = await tx.drawRound.create({
-data: {
-drawId: draw.id,
-roundNo: nextRoundNo,
-name: "Final",
-},
-});
-
-await tx.match.create({
-data: {
-sportId: draw.category.sportId,
-categoryId,
-roundId: finalRound.id,
-matchNumber: "Final-M1",
-entryAId: advancingWinners[0],
-entryBId: advancingWinners[1],
-status: "UPCOMING",
-isBye: false,
-},
-});
-
-if (losers.length === 2) {
-await tx.match.create({
-data: {
-sportId: draw.category.sportId,
-categoryId,
-roundId: finalRound.id,
-matchNumber: "Bronze Match",
-entryAId: losers[0],
-entryBId: losers[1],
-status: "UPCOMING",
-isBye: false,
-},
-});
-}
-
-await logAudit(tx, {
-action: "ROUND_ADVANCED",
-category: draw.category.name,
-entityType: "Draw",
-entityId: draw.id,
-details: { roundNo: nextRoundNo, roundName: "Final", finalMatch: true, bronzeMatch: losers.length === 2 },
-reason: "Advanced semifinal winners to Final and losers to Bronze Match",
-});
-
-return { advanced: true, roundName: "Final", roundNo: nextRoundNo };
-}
-
-const advancingEntries = await tx.competitionEntry.findMany({
-where: { id: { in: advancingWinners } },
-include: { department: true },
-});
-const pairs = createDepartmentAwarePairs(advancingEntries);
-
-const nextRoundNo = currentRound.roundNo + 1;
-const nextRoundName = getKnockoutRoundName(advancingCount, nextRoundNo);
-
-const nextRound = await tx.drawRound.create({
-data: {
-drawId: draw.id,
-roundNo: nextRoundNo,
-name: nextRoundName,
-},
-});
-
-let matchIndex = 1;
-for (let i = 0; i < pairs.length; i++) {
-const [entryA, entryB] = pairs[i];
-const isBye = !entryA || !entryB;
-const byeWinner = entryA?.id || entryB?.id || null;
-await tx.match.create({
-data: {
-sportId: draw.category.sportId,
-categoryId,
-roundId: nextRound.id,
-matchNumber: isBye ? `R${nextRoundNo}-BYE` : `R${nextRoundNo}-M${matchIndex++}`,
-entryAId: entryA?.id || null,
-entryBId: entryB?.id || null,
-isBye,
-status: isBye ? "COMPLETED" : "UPCOMING",
-winnerEntryId: isBye ? byeWinner : null,
-},
-});
-}
-
-await logAudit(tx, {
-action: "ROUND_ADVANCED",
-category: draw.category.name,
-entityType: "Draw",
-entityId: draw.id,
-details: { roundNo: nextRoundNo, roundName: nextRoundName, matchesCount: matchIndex - 1, byes: pairs.some((p) => !p[0] || !p[1]) ? 1 : 0 },
-reason: `All matches in Round ${currentRound.roundNo} finalized; generated ${nextRoundName}`,
-});
-
-return { advanced: true, roundName: nextRoundName, roundNo: nextRoundNo };
+  const syncResult = await syncTournamentProgression(tx, categoryId, null);
+  await recalculateDepartmentStandings(tx, "2026-27");
+  return { advanced: true, syncResult };
 }
 // ============================================================
 // DRAW RESPONSE INCLUDE
@@ -3889,9 +4046,10 @@ message:
 "Draw not found",
 });
 }
+const enrichedDraw = await buildEnrichedDrawResponse(draw, prisma);
 res.json({
 success: true,
-data: draw,
+data: enrichedDraw,
 });
 } catch (error) {
 console.error(
@@ -3946,9 +4104,10 @@ success: true,
 data: null,
 });
 }
+const enrichedDraw = await buildEnrichedDrawResponse(draw, prisma);
 res.json({
 success: true,
-data: draw,
+data: enrichedDraw,
 });
 } catch (error) {
 console.error(
@@ -3969,582 +4128,355 @@ error.message,
 // GENERATE DRAW
 // ============================================================
 app.post(
-"/api/draws/:drawId/generate",
-requireAdmin,
-async (req, res) => {
-try {
-const drawId =
-Number(req.params.drawId);
-if (
-!Number.isInteger(drawId)
-) {
-return res.status(400).json({
-success: false,
-message:
-"Invalid draw ID",
-});
-}
-const draw =
-await prisma.draw.findUnique({
-where: {
-id: drawId,
-},
-include: {
-category: {
-include: {
-sport: true,
-},
-},
-},
-});
-if (!draw) {
-return res.status(404).json({
-success: false,
-message:
-"Draw not found",
-});
-}
-if (
-draw.status !== "DRAFT"
-) {
-return res.status(400).json({
-success: false,
-message:
-"Only draft draws can be generated",
-});
-}
-if (
-draw.format !== "KNOCKOUT"
-) {
-return res.status(400).json({
-success: false,
-message:
-"Currently only KNOCKOUT draws are supported",
-});
-}
-// --------------------------------------------------------
-// REGISTRATION MUST BE CLOSED
-// --------------------------------------------------------
-const category =
-await prisma.sportCategory.findUnique({
-where: {
-id: draw.categoryId,
-},
-});
-if (!category) {
-return res.status(404).json({
-success: false,
-message:
-"Category not found",
-});
-}
-if (
-category.sport?.name?.trim()?.toLowerCase() ===
-"athletics"
-) {
-return res.status(400).json({
-success: false,
-message:
-"Athletics does not use draws. Enter winners directly.",
-});
-}
-if (
-getRegistrationStatus(
-category
-) !== "CLOSED"
-) {
-return res.status(400).json({
-success: false,
-message:
-"Registration must be closed before generating the draw",
-});
-}
-// --------------------------------------------------------
-// GET REGISTERED ENTRIES
-// --------------------------------------------------------
-const entries =
-await prisma.competitionEntry.findMany({
-where: {
-categoryId:
-draw.categoryId,
-},
-include: {
-department: true,
-},
-orderBy: {
-id: "asc",
-},
-});
-if (entries.length < 2) {
-return res.status(400).json({
-success: false,
-message:
-"At least 2 entries are required to generate a draw",
-});
-}
-// --------------------------------------------------------
-// BRACKET SIZE
-// --------------------------------------------------------
-const bracketSize =
-nextPowerOfTwo(
-entries.length
+  "/api/draws/:drawId/generate",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const drawId = Number(req.params.drawId);
+      if (!Number.isInteger(drawId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid draw ID",
+        });
+      }
+
+      const draw = await prisma.draw.findUnique({
+        where: { id: drawId },
+        include: {
+          category: {
+            include: { sport: true },
+          },
+        },
+      });
+
+      if (!draw) {
+        return res.status(404).json({
+          success: false,
+          message: "Draw not found",
+        });
+      }
+
+      if (draw.status !== "DRAFT" && !req.body.force) {
+        return res.status(400).json({
+          success: false,
+          message: "Only draft draws can be generated",
+        });
+      }
+
+      const category = await prisma.sportCategory.findUnique({
+        where: { id: draw.categoryId },
+        include: { sport: true },
+      });
+
+      if (!category) {
+        return res.status(404).json({
+          success: false,
+          message: "Category not found",
+        });
+      }
+
+      if (category.sport?.name?.trim()?.toLowerCase() === "athletics") {
+        return res.status(400).json({
+          success: false,
+          message: "Athletics does not use draws. Enter winners directly.",
+        });
+      }
+
+      if (getRegistrationStatus(category) !== "CLOSED") {
+        await prisma.sportCategory.update({
+          where: { id: category.id },
+          data: {
+            registrationStatus: "CLOSED",
+            registrationClosedAt: new Date(),
+          },
+        });
+      }
+
+      const entries = await prisma.competitionEntry.findMany({
+        where: { categoryId: draw.categoryId },
+        include: { department: true },
+        orderBy: { id: "asc" },
+      });
+
+      if (entries.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: "At least 2 entries are required to generate a draw",
+        });
+      }
+
+      const isTeam = isTeamCategory(category);
+
+      const generatedDraw = await prisma.$transaction(async (tx) => {
+        let updatedDraw;
+        if (isTeam) {
+          updatedDraw = await generateTeamTournamentDraw(tx, draw, entries, drawInclude);
+        } else {
+          updatedDraw = await generateNonTeamTournamentDraw(tx, draw, entries, drawInclude);
+        }
+
+        await logAudit(tx, {
+          action: "DRAW_GENERATED",
+          category: category.name,
+          entityType: "Draw",
+          entityId: draw.id,
+          details: {
+            format: updatedDraw.format,
+            entriesCount: entries.length,
+            isTeam,
+          },
+          reason: "Tournament draw generated using lots by administrator",
+          adminUser: req.admin?.role || "admin",
+        });
+
+        return updatedDraw;
+      });
+
+      const enriched = await buildEnrichedDrawResponse(generatedDraw, prisma);
+      return res.json({
+        success: true,
+        message: isTeam
+          ? "Team tournament draw generated successfully"
+          : "Tournament draw generated successfully",
+        data: enriched,
+      });
+    } catch (error) {
+      console.error("Error generating draw:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to generate draw",
+        error: error.message,
+      });
+    }
+  }
 );
-const totalRounds =
-Math.log2(
-bracketSize
-);
-const firstRoundPairs =
-createFirstRoundPairs(
-entries
-);
-// ========================================================
-// TRANSACTION
-// ========================================================
-const generatedDraw =
-await prisma.$transaction(
-async (tx) => {
-// --------------------------------------------------
-// DELETE OLD STRUCTURE
-// --------------------------------------------------
-await tx.match.deleteMany({
-where: {
-round: {
-drawId,
-},
-},
-});
-await tx.drawRound.deleteMany({
-where: {
-drawId,
-},
-});
-await tx.drawSlot.deleteMany({
-where: {
-drawId,
-},
-});
-// --------------------------------------------------
-// CREATE DRAW SLOTS
-// --------------------------------------------------
-const slots = [];
-let slotNumber = 1;
-for (
-const pair of
-firstRoundPairs
-) {
-for (
-const entry of pair
-) {
-const slot =
-await tx.drawSlot.create({
-data: {
-drawId,
-slotNumber,
-entryId:
-entry?.id ||
-null,
-isBye:
-!entry,
-},
-});
-slots.push(slot);
-slotNumber++;
-}
-}
-// --------------------------------------------------
-// CREATE ROUNDS
-// --------------------------------------------------
-const rounds = [];
-for (
-let roundIndex = 0;
-roundIndex <
-totalRounds;
-roundIndex++
-) {
-const matchCount =
-bracketSize /
-Math.pow(
-2,
-roundIndex + 1
-);
-const round =
-await tx.drawRound.create({
-data: {
-drawId,
-roundNo:
-roundIndex + 1,
-name:
-getRoundName(
-matchCount
-),
-},
-});
-rounds.push(round);
-}
-// --------------------------------------------------
-// CREATE ROUND 1
-// --------------------------------------------------
-const roundMatches =
-[];
-for (
-let i = 0;
-i <
-firstRoundPairs.length;
-i++
-) {
-const [
-entryA,
-entryB,
-] =
-firstRoundPairs[i];
-const isBye =
-!entryA ||
-!entryB;
-const byeWinner =
-entryA?.id ||
-entryB?.id ||
-null;
-const match =
-await tx.match.create({
-data: {
-sportId:
-draw.category
-.sportId,
-categoryId:
-draw.categoryId,
-roundId:
-rounds[0].id,
-matchNumber:
-`R1-M${
-i + 1
-}`,
-entryAId:
-entryA?.id ||
-null,
-entryBId:
-entryB?.id ||
-null,
-isBye,
-status:
-isBye
-? "COMPLETED"
-: "UPCOMING",
-winnerEntryId:
-isBye
-? byeWinner
-: null,
-},
-});
-roundMatches.push(
-[match]
-);
-}
-// --------------------------------------------------
-// CREATE REMAINING ROUNDS
-// --------------------------------------------------
-let previousRoundMatches =
-roundMatches.map(
-(item) => item[0]
-);
-const allRoundMatches =
-[
-previousRoundMatches,
-];
-for (
-let roundIndex = 1;
-roundIndex <
-totalRounds;
-roundIndex++
-) {
-const currentRoundMatches =
-[];
-for (
-let i = 0;
-i <
-previousRoundMatches.length;
-i += 2
-) {
-const nextMatch =
-await tx.match.create({
-data: {
-sportId:
-draw.category
-.sportId,
-categoryId:
-draw.categoryId,
-roundId:
-rounds[
-roundIndex
-].id,
-matchNumber:
-`R${
-roundIndex + 1
-}-M${
-i / 2 + 1
-}`,
-status:
-"UPCOMING",
-isBye: false,
-},
-});
-currentRoundMatches.push(
-nextMatch
-);
-// ----------------------------------------------
-// LINK MATCH 1
-// ----------------------------------------------
-await tx.match.update({
-where: {
-id:
-previousRoundMatches[
-i
-].id,
-},
-data: {
-nextMatchId:
-nextMatch.id,
-},
-});
-// ----------------------------------------------
-// LINK MATCH 2
-// ----------------------------------------------
-if (
-previousRoundMatches[
-i + 1
-]
-) {
-await tx.match.update({
-where: {
-id:
-previousRoundMatches[
-i + 1
-].id,
-},
-data: {
-nextMatchId:
-nextMatch.id,
-},
-});
-}
-}
-allRoundMatches.push(
-currentRoundMatches
-);
-previousRoundMatches =
-currentRoundMatches;
-}
+
 // ============================================================
-// PROPAGATE TRUE BYES ONLY
+// GENERATE DRAW FOR CATEGORY (AUTO-CREATES DRAFT DRAW IF MISSING)
 // ============================================================
-//
-// BYE matches are already COMPLETED with a winner.
-// Their winners must immediately occupy a slot in the
-// next-round match.
-//
-// IMPORTANT:
-// We re-fetch the matches after linking nextMatchId because
-// the original Prisma objects do not contain those later updates.
-//
-for (
-let roundIndex = 0;
-roundIndex < allRoundMatches.length - 1;
-roundIndex++
-) {
-const currentMatches = allRoundMatches[roundIndex];
-for (const originalMatch of currentMatches) {
-// Re-fetch the match so nextMatchId is current.
-const currentMatch =
-await tx.match.findUnique({
-where: {
-id: originalMatch.id,
-},
-});
-if (
-!currentMatch ||
-!currentMatch.isBye ||
-currentMatch.status !== "COMPLETED" ||
-!currentMatch.winnerEntryId ||
-!currentMatch.nextMatchId
-) {
-continue;
-}
-const nextMatch =
-await tx.match.findUnique({
-where: {
-id: currentMatch.nextMatchId,
-},
-});
-if (!nextMatch) {
-continue;
-}
-const updateData = {};
-if (
-!nextMatch.entryAId &&
-nextMatch.entryBId !== currentMatch.winnerEntryId
-) {
-updateData.entryAId =
-currentMatch.winnerEntryId;
-} else if (
-!nextMatch.entryBId &&
-nextMatch.entryAId !== currentMatch.winnerEntryId
-) {
-updateData.entryBId =
-currentMatch.winnerEntryId;
-}
-if (Object.keys(updateData).length > 0) {
-await tx.match.update({
-where: {
-id: nextMatch.id,
-},
-data: updateData,
-});
-}
-}
-}
+app.post(
+  "/api/categories/:categoryId/generate-draw",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const categoryId = Number(req.params.categoryId);
+      if (!Number.isInteger(categoryId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid category ID",
+        });
+      }
+
+      const category = await prisma.sportCategory.findUnique({
+        where: { id: categoryId },
+        include: { sport: true },
+      });
+
+      if (!category) {
+        return res.status(404).json({
+          success: false,
+          message: "Category not found",
+        });
+      }
+
+      if (category.sport?.name?.trim()?.toLowerCase() === "athletics") {
+        return res.status(400).json({
+          success: false,
+          message: "Athletics does not use draws. Enter winners directly.",
+        });
+      }
+
+      let draw = await prisma.draw.findFirst({
+        where: { categoryId },
+        orderBy: { id: "desc" },
+        include: { category: { include: { sport: true } } },
+      });
+
+      const isTeam = isTeamCategory(category);
+
+      if (!draw) {
+        draw = await prisma.draw.create({
+          data: {
+            categoryId,
+            name: `${category.name} Draw`,
+            format: isTeam ? "ROUND_ROBIN" : "KNOCKOUT",
+            status: "DRAFT",
+          },
+          include: { category: { include: { sport: true } } },
+        });
+      }
+
+      if (getRegistrationStatus(category) !== "CLOSED") {
+        await prisma.sportCategory.update({
+          where: { id: categoryId },
+          data: {
+            registrationStatus: "CLOSED",
+            registrationClosedAt: new Date(),
+          },
+        });
+      }
+
+      const entries = await prisma.competitionEntry.findMany({
+        where: { categoryId },
+        include: { department: true },
+        orderBy: { id: "asc" },
+      });
+
+      if (entries.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: "At least 2 entries are required to generate a draw",
+        });
+      }
+
+      // Check if redraw confirmation is required (if matches have started/completed or results exist)
+      const completedMatchesCount = await prisma.match.count({
+        where: { categoryId, status: { in: ["COMPLETED", "LIVE"] } },
+      });
+      const resultsCount = await prisma.competitionResult.count({ where: { categoryId } });
+
+      if ((completedMatchesCount > 0 || resultsCount > 0) && req.body.confirmRedraw !== true) {
+        return res.status(400).json({
+          success: false,
+          requireConfirmation: true,
+          message: `This tournament already has ${completedMatchesCount} active/completed match(es) and ${resultsCount} declared result(s). Redrawing will clear previous match outcomes for this event and generate a new random draw. Registered participants are preserved. Please confirm to proceed.`,
+          stats: { completedMatchesCount, resultsCount },
+        });
+      }
+
+      const generatedDraw = await prisma.$transaction(async (tx) => {
+        let updatedDraw;
+        if (isTeam) {
+          updatedDraw = await generateTeamTournamentDraw(tx, draw, entries, drawInclude);
+        } else {
+          updatedDraw = await generateNonTeamTournamentDraw(tx, draw, entries, drawInclude);
+        }
+
+        // Recalculate standings so old results for this category are reset while manual points remain intact
+        await recalculateDepartmentStandings(tx, "2026-27");
+
+        await logAudit(tx, {
+          action: (completedMatchesCount > 0 || resultsCount > 0) ? "TOURNAMENT_REDRAW" : "DRAW_GENERATED",
+          category: category.name,
+          entityType: "Draw",
+          entityId: draw.id,
+          details: {
+            format: updatedDraw.format,
+            entriesCount: entries.length,
+            isTeam,
+            previousCompletedMatches: completedMatchesCount,
+          },
+          reason: req.body.reason ? String(req.body.reason).trim() : (completedMatchesCount > 0 ? "Tournament redraw executed by administrator" : "Tournament draw generated by administrator"),
+          adminUser: req.admin?.role || "admin",
+        });
+
+        return updatedDraw;
+      });
+
+      const enriched = await buildEnrichedDrawResponse(generatedDraw, prisma);
+      return res.json({
+        success: true,
+        message: completedMatchesCount > 0
+          ? "Tournament redraw completed successfully. Brackets and lots regenerated."
+          : (isTeam
+              ? "Team tournament draw generated successfully"
+              : "Tournament draw generated successfully"),
+        data: enriched,
+      });
+    } catch (error) {
+      console.error("Error generating category draw:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to generate draw",
+        error: error.message,
+      });
+    }
+  }
+);
+
 // ============================================================
-// VERIFY FUTURE ROUNDS
+// REDRAW / REGENERATE CATEGORY TOURNAMENT - ADMIN
 // ============================================================
-//
-// A future match becomes playable only when BOTH feeder
-// matches have been resolved.
-//
-// We NEVER create a fake BYE here.
-//
-for (
-let roundIndex = 1;
-roundIndex < allRoundMatches.length;
-roundIndex++
-) {
-const currentMatches =
-allRoundMatches[roundIndex];
-for (const currentMatch of currentMatches) {
-const feederMatches =
-await tx.match.findMany({
-where: {
-nextMatchId: currentMatch.id,
-},
-orderBy: {
-id: "asc",
-},
-});
-if (feederMatches.length !== 2) {
-continue;
-}
-const bothResolved =
-feederMatches.every(
-(feeder) =>
-feeder.status === "COMPLETED" &&
-feeder.winnerEntryId
-);
-if (!bothResolved) {
-continue;
-}
-const winnerIds =
-feederMatches.map(
-(feeder) =>
-feeder.winnerEntryId
-);
-const uniqueWinnerIds = [
-...new Set(winnerIds),
-];
-// ------------------------------------------------------
-// Normal next-round match
-// ------------------------------------------------------
-if (uniqueWinnerIds.length === 2) {
-await tx.match.update({
-where: {
-id: currentMatch.id,
-},
-data: {
-entryAId:
-uniqueWinnerIds[0],
-entryBId:
-uniqueWinnerIds[1],
-isBye: false,
-status: "UPCOMING",
-winnerEntryId: null,
-},
-});
-}
-}
-}
-// ==================================================
-// CREATE BRONZE MATCH
-// ==================================================
-//
-// Bronze match is created only for tournaments with
-// at least 2 rounds (i.e. semifinals exist).
-//
-// It must NOT become part of the final bracket.
-// It is a separate match between the semifinal losers.
-//
+app.post(
+  "/api/categories/:categoryId/redraw",
+  requireAdmin,
+  async (req, res, next) => {
+    if (req.body.confirmRedraw !== true) {
+      return res.status(400).json({
+        success: false,
+        requireConfirmation: true,
+        message: "Explicit redraw confirmation (confirmRedraw: true) is required to reset matches and reseed lots.",
+      });
+    }
+    const categoryId = Number(req.params.categoryId);
+    const category = await prisma.sportCategory.findUnique({
+      where: { id: categoryId },
+      include: { sport: true },
+    });
+    if (!category) return res.status(404).json({ success: false, message: "Category not found" });
 
-if (totalRounds >= 2) {
-  const semiFinalRound =
-    rounds[totalRounds - 2];
+    let draw = await prisma.draw.findFirst({
+      where: { categoryId },
+      orderBy: { id: "desc" },
+      include: { category: { include: { sport: true } } },
+    });
+    const isTeam = isTeamCategory(category);
+    if (!draw) {
+      draw = await prisma.draw.create({
+        data: {
+          categoryId,
+          name: `${category.name} Draw`,
+          format: isTeam ? "ROUND_ROBIN" : "KNOCKOUT",
+          status: "DRAFT",
+        },
+        include: { category: { include: { sport: true } } },
+      });
+    }
 
-  await tx.match.create({
-    data: {
-      sportId:
-        draw.category.sportId,
+    const entries = await prisma.competitionEntry.findMany({
+      where: { categoryId },
+      include: { department: true },
+      orderBy: { id: "asc" },
+    });
+    if (entries.length < 2) {
+      return res.status(400).json({ success: false, message: "At least 2 entries required to redraw" });
+    }
 
-      categoryId:
-        draw.categoryId,
+    try {
+      const generatedDraw = await prisma.$transaction(async (tx) => {
+        let updatedDraw;
+        if (isTeam) {
+          updatedDraw = await generateTeamTournamentDraw(tx, draw, entries, drawInclude);
+        } else {
+          updatedDraw = await generateNonTeamTournamentDraw(tx, draw, entries, drawInclude);
+        }
 
-      roundId:
-        semiFinalRound.id,
+        await recalculateDepartmentStandings(tx, "2026-27");
 
-      matchNumber:
-        "Bronze Match",
+        await logAudit(tx, {
+          action: "TOURNAMENT_REDRAW",
+          category: category.name,
+          entityType: "Draw",
+          entityId: draw.id,
+          details: { format: updatedDraw.format, entriesCount: entries.length, isTeam },
+          reason: req.body.reason ? String(req.body.reason).trim() : "Tournament redraw executed by administrator",
+          adminUser: req.admin?.role || "admin",
+        });
 
-      status:
-        "UPCOMING",
+        return updatedDraw;
+      });
 
-      isBye: false,
-    },
-  });
-}
-// ==================================================
-// MARK DRAW GENERATED
-// ==================================================
-return await tx.draw.update({
-where: {
-id: drawId,
-},
-data: {
-status:
-"GENERATED",
-generatedAt:
-new Date(),
-},
-include:
-drawInclude,
-});
-}
-);
-// ========================================================
-// RESPONSE
-// ========================================================
-return res.json({
-success: true,
-message:
-"Knockout draw generated successfully",
-data: generatedDraw,
-});
-} catch (error) {
-console.error(
-"Error generating draw:",
-error
-);
-return res.status(500).json({
-success: false,
-message:
-"Failed to generate draw",
-error:
-error.message,
-});
-}
-}
+      const enriched = await buildEnrichedDrawResponse(generatedDraw, prisma);
+      res.json({
+        success: true,
+        message: "Tournament redraw completed successfully. Brackets and lots regenerated.",
+        data: enriched,
+      });
+    } catch (err) {
+      console.error("Redraw error:", err);
+      res.status(500).json({ success: false, message: "Failed to redraw tournament: " + err.message });
+    }
+  }
 );
 // ============================================================
 // RESET / REGENERATE DRAW
@@ -4618,8 +4550,7 @@ message:
 const resetDraw =
 await prisma.$transaction(
 async (tx) => {
-// Delete all matches belonging to
-// this draw's rounds.
+// Delete all matches belonging to this draw's rounds.
 await tx.match.deleteMany({
 where: {
 round: {
@@ -4639,8 +4570,16 @@ where: {
 drawId,
 },
 });
-// Keep the Draw record.
-// Only reset its generated state.
+// Clean out any declared results for this category so department points remain consistent
+await tx.competitionResult.deleteMany({
+where: {
+categoryId: draw.categoryId,
+year: "2026-27",
+},
+});
+await recalculateDepartmentStandings(tx, "2026-27");
+
+// Keep the Draw record. Only reset its generated state.
 return await tx.draw.update({
 where: {
 id: drawId,
@@ -4655,11 +4594,12 @@ drawInclude,
 });
 }
 );
+const enriched = await buildEnrichedDrawResponse(resetDraw, prisma);
 return res.json({
 success: true,
 message:
 "Draw reset successfully. Registrations were preserved.",
-data: resetDraw,
+data: enriched,
 });
 } catch (error) {
 console.error(
@@ -4845,17 +4785,36 @@ category: {
 select: {
 id: true,
 name: true,
+sportId: true,
+sport: {
+select: {
+id: true,
+name: true,
+},
+},
 },
 },
 entry: {
 select: {
 id: true,
+name: true,
+entryType: true,
 departmentId: true,
 department: {
 select: {
 id: true,
 name: true,
 code: true,
+},
+},
+players: {
+include: {
+player: {
+select: {
+id: true,
+name: true,
+},
+},
 },
 },
 },
@@ -5002,7 +4961,19 @@ year,
 },
 });
 // --------------------------------------------
-// 1ST POSITION - GOLD - 5 POINTS
+// FETCH DYNAMIC POINT SCHEME
+// --------------------------------------------
+const pointScheme = await tx.pointScheme.findFirst({
+  where: { categoryId: categoryIdNumber, year },
+  orderBy: { id: "desc" },
+});
+const { goldPoints, silverPoints, bronzePoints } = resolveCategoryPoints(
+  category,
+  pointScheme
+);
+
+// --------------------------------------------
+// 1ST POSITION - GOLD
 // --------------------------------------------
 await tx.competitionResult.create({
 data: {
@@ -5011,12 +4982,12 @@ categoryIdNumber,
 entryId: firstId,
 position: 1,
 medal: "GOLD",
-pointsAwarded: 5,
+pointsAwarded: goldPoints,
 year,
 },
 });
 // --------------------------------------------
-// 2ND POSITION - SILVER - 3 POINTS
+// 2ND POSITION - SILVER
 // --------------------------------------------
 await tx.competitionResult.create({
 data: {
@@ -5025,12 +4996,12 @@ categoryIdNumber,
 entryId: secondId,
 position: 2,
 medal: "SILVER",
-pointsAwarded: 3,
+pointsAwarded: silverPoints,
 year,
 },
 });
 // --------------------------------------------
-// 3RD POSITION - BRONZE - 1 POINT
+// 3RD POSITION - BRONZE
 // --------------------------------------------
 await tx.competitionResult.create({
 data: {
@@ -5039,7 +5010,7 @@ categoryIdNumber,
 entryId: thirdId,
 position: 3,
 medal: "BRONZE",
-pointsAwarded: 1,
+pointsAwarded: bronzePoints,
 year,
 },
 });
@@ -5223,7 +5194,6 @@ error: error.message,
 app.patch("/api/results/:resultId", requireAdmin, async (req, res) => {
   try {
     const resultId = Number(req.params.resultId);
-    const pointsAwarded = Number(req.body.pointsAwarded);
 
     if (!Number.isInteger(resultId)) {
       return res.status(400).json({
@@ -5232,17 +5202,10 @@ app.patch("/api/results/:resultId", requireAdmin, async (req, res) => {
       });
     }
 
-    if (!Number.isFinite(pointsAwarded) || pointsAwarded < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid points value",
-      });
-    }
-
-    const existingResult =
-      await prisma.competitionResult.findUnique({
-        where: { id: resultId },
-      });
+    const existingResult = await prisma.competitionResult.findUnique({
+      where: { id: resultId },
+      include: { category: true, entry: true },
+    });
 
     if (!existingResult) {
       return res.status(404).json({
@@ -5251,35 +5214,67 @@ app.patch("/api/results/:resultId", requireAdmin, async (req, res) => {
       });
     }
 
-    const updatedResult =
-      await prisma.$transaction(async (tx) => {
-        const updated =
-          await tx.competitionResult.update({
-            where: { id: resultId },
-            data: {
-              pointsAwarded,
-            },
-          });
+    const updateData = {};
 
-        await recalculateDepartmentStandings(
-          tx,
-          existingResult.year
-        );
+    if (req.body.pointsAwarded !== undefined) {
+      const pointsAwarded = Number(req.body.pointsAwarded);
+      if (!Number.isFinite(pointsAwarded) || pointsAwarded < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid points value",
+        });
+      }
+      updateData.pointsAwarded = pointsAwarded;
+    }
 
-        return updated;
+    if (req.body.entryId !== undefined) {
+      const newEntryId = Number(req.body.entryId);
+      if (!Number.isInteger(newEntryId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid entry ID",
+        });
+      }
+      const entryObj = await prisma.competitionEntry.findFirst({
+        where: { id: newEntryId, categoryId: existingResult.categoryId },
       });
+      if (!entryObj) {
+        return res.status(400).json({
+          success: false,
+          message: "Selected participant does not belong to this category",
+        });
+      }
+      updateData.entryId = newEntryId;
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No fields provided to update (entryId or pointsAwarded expected)",
+      });
+    }
+
+    const updatedResult = await prisma.$transaction(async (tx) => {
+      const updated = await tx.competitionResult.update({
+        where: { id: resultId },
+        data: updateData,
+        include: {
+          category: { select: { id: true, name: true, sport: true } },
+          entry: { include: { department: true } },
+        },
+      });
+
+      await recalculateDepartmentStandings(tx, existingResult.year);
+      return updated;
+    });
 
     res.json({
       success: true,
-      message: "Result points updated successfully",
+      message: "Result updated successfully and department standings recalculated",
       data: updatedResult,
     });
   } catch (error) {
-    console.error(
-      "Error editing competition result:",
-      error
-    );
-
+    console.error("Error editing competition result:", error);
     res.status(500).json({
       success: false,
       message: "Failed to edit competition result",
@@ -5287,16 +5282,16 @@ app.patch("/api/results/:resultId", requireAdmin, async (req, res) => {
     });
   }
 });
+
 // ============================================================
 // ADMIN - EDIT CATEGORY PODIUM / WINNERS
 // ============================================================
-
 app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, res) => {
   try {
     const categoryId = Number(req.params.categoryId);
     const firstEntryId = Number(req.body.firstEntryId);
     const secondEntryId = Number(req.body.secondEntryId);
-    const thirdEntryId = Number(req.body.thirdEntryId);
+    const thirdEntryId = req.body.thirdEntryId ? Number(req.body.thirdEntryId) : null;
     const year = req.body.year || "2026-27";
 
     if (!Number.isInteger(categoryId)) {
@@ -5306,26 +5301,23 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
       });
     }
 
-    const podium = [
-      firstEntryId,
-      secondEntryId,
-      thirdEntryId,
-    ];
-
-    if (
-      podium.some((id) => !Number.isInteger(id)) ||
-      new Set(podium).size !== 3
-    ) {
+    if (!firstEntryId || !secondEntryId) {
       return res.status(400).json({
         success: false,
-        message: "Gold, Silver and Bronze must be three different valid entries",
+        message: "Gold and Silver entries are required",
+      });
+    }
+
+    if (firstEntryId === secondEntryId || (thirdEntryId && (firstEntryId === thirdEntryId || secondEntryId === thirdEntryId))) {
+      return res.status(400).json({
+        success: false,
+        message: "The same participant cannot win multiple podium positions",
       });
     }
 
     const category = await prisma.sportCategory.findUnique({
-      where: {
-        id: categoryId,
-      },
+      where: { id: categoryId },
+      include: { sport: true },
     });
 
     if (!category) {
@@ -5335,19 +5327,20 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
       });
     }
 
-    const entries = await prisma.competitionEntry.findMany({
+    const entryIdsToCheck = [firstEntryId, secondEntryId];
+    if (thirdEntryId) entryIdsToCheck.push(thirdEntryId);
+
+    const validEntries = await prisma.competitionEntry.findMany({
       where: {
-        id: {
-          in: podium,
-        },
+        id: { in: entryIdsToCheck },
         categoryId,
       },
     });
 
-    if (entries.length !== 3) {
+    if (validEntries.length !== entryIdsToCheck.length) {
       return res.status(400).json({
         success: false,
-        message: "All podium entries must belong to this category",
+        message: "One or more participants do not belong to this category",
       });
     }
 
@@ -5361,12 +5354,13 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
       },
     });
 
-    const goldPoints = Number(pointScheme?.goldPoints ?? 5);
-    const silverPoints = Number(pointScheme?.silverPoints ?? 3);
-    const bronzePoints = Number(pointScheme?.bronzePoints ?? 1);
+    const { goldPoints, silverPoints, bronzePoints } = resolveCategoryPoints(
+      category,
+      pointScheme
+    );
 
     const updatedResults = await prisma.$transaction(async (tx) => {
-      // Remove the old podium for this category.
+      // 1. Remove old podium for this category and year
       await tx.competitionResult.deleteMany({
         where: {
           categoryId,
@@ -5374,26 +5368,34 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
         },
       });
 
-      // Create the new podium.
-      await tx.competitionResult.createMany({
-        data: [
-          {
-            categoryId,
-            entryId: firstEntryId,
-            position: 1,
-            medal: "GOLD",
-            pointsAwarded: goldPoints,
-            year,
-          },
-          {
-            categoryId,
-            entryId: secondEntryId,
-            position: 2,
-            medal: "SILVER",
-            pointsAwarded: silverPoints,
-            year,
-          },
-          {
+      // 2. Create Gold
+      await tx.competitionResult.create({
+        data: {
+          categoryId,
+          entryId: firstEntryId,
+          position: 1,
+          medal: "GOLD",
+          pointsAwarded: goldPoints,
+          year,
+        },
+      });
+
+      // 3. Create Silver
+      await tx.competitionResult.create({
+        data: {
+          categoryId,
+          entryId: secondEntryId,
+          position: 2,
+          medal: "SILVER",
+          pointsAwarded: silverPoints,
+          year,
+        },
+      });
+
+      // 4. Create Bronze (if provided or configured)
+      if (thirdEntryId) {
+        await tx.competitionResult.create({
+          data: {
             categoryId,
             entryId: thirdEntryId,
             position: 3,
@@ -5401,9 +5403,10 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
             pointsAwarded: bronzePoints,
             year,
           },
-        ],
-      });
+        });
+      }
 
+      // 5. Recalculate Department Standings from scratch
       await recalculateDepartmentStandings(tx, year);
 
       return tx.competitionResult.findMany({
@@ -5412,7 +5415,7 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
           year,
         },
         include: {
-          category: true,
+          category: { select: { id: true, name: true, sport: true } },
           entry: {
             include: {
               department: true,
@@ -5427,7 +5430,7 @@ app.patch("/api/results/category/:categoryId/podium", requireAdmin, async (req, 
 
     res.json({
       success: true,
-      message: "Winner podium updated and point table recalculated",
+      message: "Winner podium updated and point table recalculated successfully",
       data: updatedResults,
     });
   } catch (error) {
@@ -5557,6 +5560,9 @@ app.post("/api/categories/:categoryId/reset", requireAdmin, async (req, res) => 
 
       let entriesDeleted = { count: 0 };
       if (!preserveRegistrations) {
+        await tx.entryPlayer.deleteMany({
+          where: { entry: { categoryId } },
+        });
         entriesDeleted = await tx.competitionEntry.deleteMany({
           where: { categoryId },
         });
@@ -5617,32 +5623,129 @@ app.post("/api/categories/:categoryId/advance-round", requireAdmin, async (req, 
 });
 
 // ============================================================
-// MANUAL POINT ADJUSTMENT - ADMIN
+// MANUAL POINT ADJUSTMENT - ADMIN (ADD, SUBTRACT, SET_MANUAL, SET_TOTAL)
 // ============================================================
 app.post("/api/point-table/adjust", requireAdmin, async (req, res) => {
   try {
-    const { departmentId, points, reason, year = "2026-27" } = req.body;
+    const { departmentId, points, mode = "SET_TOTAL", reason, year = "2026-27" } = req.body;
     const deptId = Number(departmentId);
-    const pts = Number(points);
     if (!Number.isInteger(deptId)) {
       return res.status(400).json({ success: false, message: "Invalid department ID" });
     }
-    if (isNaN(pts) || pts === 0) {
-      return res.status(400).json({ success: false, message: "Points adjustment must be a non-zero number" });
-    }
-    if (!reason || String(reason).trim().length === 0) {
-      return res.status(400).json({ success: false, message: "A reason is mandatory for manual point adjustments" });
+
+    const cleanReason = (reason && String(reason).trim().length > 0)
+      ? String(reason).trim()
+      : "Admin direct points update";
+
+    const dept = await prisma.department.findUnique({
+      where: { id: deptId },
+      include: { standings: true },
+    });
+    if (!dept) return res.status(404).json({ success: false, message: "Department not found" });
+
+    const standingRecord = await prisma.departmentStanding.findUnique({
+      where: { departmentId: deptId },
+    });
+    const currentComp = standingRecord?.competitionPoints ?? 0;
+    const currentManual = standingRecord?.manualPoints ?? 0;
+    const currentTotal = standingRecord?.points ?? (currentComp + currentManual);
+
+    let delta = Number(points);
+    if (isNaN(delta)) {
+      return res.status(400).json({ success: false, message: "Points must be a valid number" });
     }
 
-    const dept = await prisma.department.findUnique({ where: { id: deptId } });
-    if (!dept) return res.status(404).json({ success: false, message: "Department not found" });
+    if (mode === "SET_MANUAL" || mode === "SET" || mode === "CORRECT") {
+      // User specifies exact target manual points
+      delta = Number(points) - currentManual;
+    } else if (mode === "SET_TOTAL") {
+      // User specifies exact target final total points
+      const targetTotal = Number(points);
+      const targetManual = targetTotal - currentComp;
+      delta = targetManual - currentManual;
+    } else if (mode === "SUBTRACT") {
+      delta = -Math.abs(Number(points));
+    } else {
+      // ADD mode
+      delta = Math.abs(Number(points));
+    }
+
+    if (delta === 0) {
+      return res.json({
+        success: true,
+        message: `Department ${dept.name} points are already at this exact target (Total: ${currentTotal} pts, Manual: ${currentManual} pts). No adjustment needed.`,
+        data: {
+          ...standingRecord,
+          totalPoints: currentTotal,
+          points: currentTotal,
+          competitionPoints: currentComp,
+          manualPoints: currentManual,
+          department: dept,
+        },
+        standing: {
+          ...standingRecord,
+          totalPoints: currentTotal,
+          points: currentTotal,
+          competitionPoints: currentComp,
+          manualPoints: currentManual,
+          department: dept,
+        },
+      });
+    }
+
+    const sportId = req.body.sportId ? Number(req.body.sportId) : null;
+    let fullReason = cleanReason;
+    if (sportId) {
+      const sportObj = await prisma.sport.findUnique({ where: { id: sportId } });
+      if (sportObj) {
+        fullReason = `[${sportObj.name}] ${fullReason}`;
+      }
+    }
+
+    // Prevent duplicate adjustments from rapid repeated submissions (within 4 seconds)
+    const recentDuplicate = await prisma.pointAdjustment.findFirst({
+      where: {
+        departmentId: deptId,
+        points: delta,
+        reason: fullReason,
+        year,
+        createdAt: { gte: new Date(Date.now() - 4000) },
+      },
+    });
+    if (recentDuplicate) {
+      const existingStanding = await prisma.departmentStanding.findUnique({
+        where: { departmentId: deptId },
+        include: { department: true },
+      });
+      return res.json({
+        success: true,
+        duplicate: true,
+        message: `Point adjustment already recorded (duplicate submission prevented). Total: ${existingStanding?.points ?? currentTotal} pts.`,
+        data: {
+          ...existingStanding,
+          totalPoints: existingStanding?.points ?? currentTotal,
+          points: existingStanding?.points ?? currentTotal,
+          competitionPoints: existingStanding?.competitionPoints ?? currentComp,
+          manualPoints: existingStanding?.manualPoints ?? currentManual,
+          adjustment: recentDuplicate,
+        },
+        standing: {
+          ...existingStanding,
+          totalPoints: existingStanding?.points ?? currentTotal,
+          points: existingStanding?.points ?? currentTotal,
+          competitionPoints: existingStanding?.competitionPoints ?? currentComp,
+          manualPoints: existingStanding?.manualPoints ?? currentManual,
+        },
+        adjustment: recentDuplicate,
+      });
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       const adjustment = await tx.pointAdjustment.create({
         data: {
           departmentId: deptId,
-          points: pts,
-          reason: String(reason).trim(),
+          points: delta,
+          reason: fullReason,
           adminUser: req.admin?.role || "admin",
           year,
         },
@@ -5652,26 +5755,164 @@ app.post("/api/point-table/adjust", requireAdmin, async (req, res) => {
 
       await logAudit(tx, {
         action: "POINT_ADJUSTMENT",
-        category: null,
+        category: sportId ? `Sport #${sportId}` : null,
         entityType: "Department",
         entityId: deptId,
-        details: { department: dept.name, code: dept.code, deltaPoints: pts },
-        reason: String(reason).trim(),
-        oldValue: null,
-        newValue: `${pts > 0 ? "+" : ""}${pts} pts`,
+        details: {
+          department: dept.name,
+          code: dept.code,
+          deltaPoints: delta,
+          mode,
+          sportId,
+          previousManual: currentManual,
+          newManual: currentManual + delta,
+          competitionPoints: currentComp,
+          newTotal: currentComp + currentManual + delta,
+        },
+        reason: fullReason,
+        oldValue: `${currentTotal} total (${currentManual} manual) pts`,
+        newValue: `${currentComp + currentManual + delta} total (${currentManual + delta} manual) pts`,
         adminUser: req.admin?.role || "admin",
       });
 
       return adjustment;
     });
 
+    const updatedStanding = await prisma.departmentStanding.findUnique({
+      where: { departmentId: deptId },
+      include: { department: true },
+    });
+
     res.json({
       success: true,
-      message: `Adjusted ${pts > 0 ? "+" : ""}${pts} points for ${dept.name}`,
-      data: result,
+      message: `Points updated successfully for ${dept.name}! Final Total: ${updatedStanding.points} pts (Competition: ${updatedStanding.competitionPoints} pts, Manual: ${updatedStanding.manualPoints >= 0 ? "+" : ""}${updatedStanding.manualPoints} pts).`,
+      data: {
+        ...updatedStanding,
+        totalPoints: updatedStanding.points,
+        points: updatedStanding.points,
+        competitionPoints: updatedStanding.competitionPoints ?? 0,
+        manualPoints: updatedStanding.manualPoints ?? 0,
+        adjustment: result,
+      },
+      standing: {
+        ...updatedStanding,
+        totalPoints: updatedStanding.points,
+        points: updatedStanding.points,
+        competitionPoints: updatedStanding.competitionPoints ?? 0,
+        manualPoints: updatedStanding.manualPoints ?? 0,
+      },
+      adjustment: result,
     });
   } catch (err) {
     console.error("Point adjust error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================
+// GET ALL MANUAL POINT ADJUSTMENTS - ADMIN
+// ============================================================
+app.get("/api/point-table/adjustments", requireAdmin, async (req, res) => {
+  try {
+    const year = req.query.year || "2026-27";
+    const adjustments = await prisma.pointAdjustment.findMany({
+      where: { year },
+      include: { department: true },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json({ success: true, count: adjustments.length, data: adjustments });
+  } catch (err) {
+    console.error("Fetch adjustments error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================
+// UPDATE MANUAL POINT ADJUSTMENT - ADMIN
+// ============================================================
+app.put("/api/point-table/adjustments/:adjustmentId", requireAdmin, async (req, res) => {
+  try {
+    const adjustmentId = Number(req.params.adjustmentId);
+    const { points, reason, year = "2026-27" } = req.body;
+    if (!Number.isInteger(adjustmentId)) {
+      return res.status(400).json({ success: false, message: "Invalid adjustment ID" });
+    }
+    const existing = await prisma.pointAdjustment.findUnique({
+      where: { id: adjustmentId },
+      include: { department: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Adjustment not found" });
+    }
+
+    const newPts = points !== undefined ? Number(points) : existing.points;
+    const newReason = reason ? String(reason).trim() : existing.reason;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const adj = await tx.pointAdjustment.update({
+        where: { id: adjustmentId },
+        data: {
+          points: newPts,
+          reason: newReason,
+        },
+      });
+
+      await recalculateDepartmentStandings(tx, year);
+
+      await logAudit(tx, {
+        action: "POINT_ADJUSTMENT_CORRECTION",
+        entityType: "Department",
+        entityId: existing.departmentId,
+        details: { department: existing.department?.name, oldPoints: existing.points, newPoints: newPts },
+        oldValue: `${existing.points} pts`,
+        newValue: `${newPts} pts`,
+        reason: newReason,
+        adminUser: req.admin?.role || "admin",
+      });
+
+      return adj;
+    });
+
+    res.json({ success: true, message: "Adjustment updated successfully", data: updated });
+  } catch (err) {
+    console.error("Update adjustment error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================
+// DELETE MANUAL POINT ADJUSTMENT - ADMIN
+// ============================================================
+app.delete("/api/point-table/adjustments/:adjustmentId", requireAdmin, async (req, res) => {
+  try {
+    const adjustmentId = Number(req.params.adjustmentId);
+    if (!Number.isInteger(adjustmentId)) {
+      return res.status(400).json({ success: false, message: "Invalid adjustment ID" });
+    }
+    const existing = await prisma.pointAdjustment.findUnique({
+      where: { id: adjustmentId },
+      include: { department: true },
+    });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Adjustment not found" });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.pointAdjustment.delete({ where: { id: adjustmentId } });
+      await recalculateDepartmentStandings(tx, existing.year || "2026-27");
+      await logAudit(tx, {
+        action: "POINT_ADJUSTMENT_DELETE",
+        entityType: "Department",
+        entityId: existing.departmentId,
+        details: { department: existing.department?.name, deletedPoints: existing.points },
+        reason: "Adjustment deleted by administrator",
+        adminUser: req.admin?.role || "admin",
+      });
+    });
+
+    res.json({ success: true, message: "Adjustment deleted and point table updated." });
+  } catch (err) {
+    console.error("Delete adjustment error:", err);
     res.status(500).json({ success: false, message: err.message });
   }
 });

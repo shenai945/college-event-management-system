@@ -1,6 +1,15 @@
-const { PrismaClient } = require("@prisma/client");
+﻿require("dotenv").config();
 
-const prisma = new PrismaClient();
+const { PrismaClient } = require("@prisma/client");
+const { PrismaPg } = require("@prisma/adapter-pg");
+const { Pool } = require("pg");
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+});
+
+const adapter = new PrismaPg(pool);
+const prisma = new PrismaClient({ adapter });
 
 async function main() {
   const departments = await prisma.department.findMany();
@@ -8,7 +17,7 @@ async function main() {
   for (const department of departments) {
     await prisma.departmentStanding.upsert({
       where: {
-        departmentId: department.id
+        departmentId: department.id,
       },
       update: {},
       create: {
@@ -16,8 +25,8 @@ async function main() {
         gold: 0,
         silver: 0,
         bronze: 0,
-        points: 0
-      }
+        points: 0,
+      },
     });
   }
 
@@ -30,9 +39,10 @@ async function main() {
 
 main()
   .catch((error) => {
-    console.error(error);
-    process.exit(1);
+    console.error("Point table seeding failed:", error);
+    process.exitCode = 1;
   })
   .finally(async () => {
     await prisma.$disconnect();
+    await pool.end();
   });

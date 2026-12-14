@@ -12,7 +12,7 @@ import "./SportsLanding.css";
 
 const API_URL = "http://localhost:5000/api";
 
-const REFRESH_INTERVAL = 10000;
+const REFRESH_INTERVAL = 5000;
 
 /* =========================================================
    HELPERS
@@ -131,6 +131,16 @@ function SportsLanding() {
 
   const [competitionResults, setCompetitionResults] =
     useState([]);
+
+  const [publicSettings, setPublicSettings] = useState({
+    pointTable: true,
+    schedule: true,
+    liveScores: true,
+    results: true,
+    groupStandings: true,
+    draws: true,
+    medalists: true,
+  });
 
   const [loading, setLoading] =
     useState(true);
@@ -265,35 +275,56 @@ function SportsLanding() {
   ======================================================= */
 
   const fetchPointTable = async () => {
-
     try {
+      const response = await fetch(`${API_URL}/point-table?_t=${Date.now()}`, {
+        cache: "no-store",
+        headers: {
+          "Pragma": "no-cache",
+          "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
+      });
 
-      const response =
-        await fetch(
-          `${API_URL}/point-table`
-        );
+      const result = await response.json();
 
-      const result =
-        await response.json();
+      if (response.ok && result.success && Array.isArray(result.data)) {
+        // Deduplicate departments by departmentId / id to prevent duplicates
+        const seen = new Set();
+        const deduped = [];
+        for (const item of result.data) {
+          const deptKey = item.departmentId || item.department?.id || item.id;
+          if (deptKey && !seen.has(deptKey)) {
+            seen.add(deptKey);
+            deduped.push(item);
+          }
+        }
 
-      if (
-        response.ok &&
-        result.success
-      ) {
+        // Deterministic ranking sort: total points desc, gold desc, silver desc, bronze desc, name asc
+        deduped.sort((a, b) => {
+          const ptsA = Number(a.points ?? a.totalPoints ?? 0);
+          const ptsB = Number(b.points ?? b.totalPoints ?? 0);
+          if (ptsB !== ptsA) return ptsB - ptsA;
 
-        setPointTable(
-          result.data || []
-        );
+          const goldA = Number(a.gold || 0);
+          const goldB = Number(b.gold || 0);
+          if (goldB !== goldA) return goldB - goldA;
 
+          const silverA = Number(a.silver || 0);
+          const silverB = Number(b.silver || 0);
+          if (silverB !== silverA) return silverB - silverA;
+
+          const bronzeA = Number(a.bronze || 0);
+          const bronzeB = Number(b.bronze || 0);
+          if (bronzeB !== bronzeA) return bronzeB - bronzeA;
+
+          const nameA = (a.department?.name || a.departmentName || "").toLowerCase();
+          const nameB = (b.department?.name || b.departmentName || "").toLowerCase();
+          return nameA.localeCompare(nameB);
+        });
+
+        setPointTable(deduped);
       }
-
     } catch (err) {
-
-      console.error(
-        "Point table error:",
-        err
-      );
-
+      console.error("Point table error:", err);
     }
   };
 
@@ -439,7 +470,7 @@ function SportsLanding() {
 
 
       /*
-       * Only Admin-generated/locked draws
+       * Published draws (GENERATED, LOCKED, IN_PROGRESS, COMPLETED)
        * are visible to students.
        */
 
@@ -447,10 +478,7 @@ function SportsLanding() {
         drawResponses.filter(
           (draw) =>
             draw &&
-            (
-              draw.status === "GENERATED" ||
-              draw.status === "LOCKED"
-            ) &&
+            draw.status !== "DRAFT" &&
             draw.rounds?.length
         );
 
@@ -508,6 +536,25 @@ function SportsLanding() {
 
 
   /* =======================================================
+     FETCH PUBLIC SETTINGS (VISIBILITY CONTROLS)
+  ======================================================= */
+
+  const fetchPublicSettings = async () => {
+    try {
+      const response = await fetch(`${API_URL}/public-settings`, {
+        cache: "no-store",
+      });
+      const result = await response.json();
+      if (response.ok && result.success && result.settings) {
+        setPublicSettings(result.settings);
+      }
+    } catch (err) {
+      console.error("Public settings fetch error:", err);
+    }
+  };
+
+
+  /* =======================================================
      FETCH EVERYTHING
   ======================================================= */
 
@@ -524,6 +571,7 @@ function SportsLanding() {
         fetchPointTable(),
         fetchResults(),
         fetchDraws(),
+        fetchPublicSettings(),
       ]);
 
     } catch (err) {
@@ -547,22 +595,31 @@ function SportsLanding() {
 
 
   /* =======================================================
-     INITIAL LOAD + AUTO REFRESH
+     INITIAL LOAD + AUTO REFRESH + TAB SYNC
   ======================================================= */
 
   useEffect(() => {
-
     fetchAllData();
 
-    const interval =
-      setInterval(
-        fetchAllData,
-        REFRESH_INTERVAL
-      );
+    const interval = setInterval(fetchAllData, REFRESH_INTERVAL);
 
-    return () =>
+    // Instant real-time synchronization when switching back to tab
+    const handleSyncOnVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchPointTable();
+        fetchPublicSettings();
+        fetchAllData();
+      }
+    };
+
+    window.addEventListener("focus", handleSyncOnVisible);
+    document.addEventListener("visibilitychange", handleSyncOnVisible);
+
+    return () => {
       clearInterval(interval);
-
+      window.removeEventListener("focus", handleSyncOnVisible);
+      document.removeEventListener("visibilitychange", handleSyncOnVisible);
+    };
   }, []);
 
 
@@ -722,12 +779,13 @@ function SportsLanding() {
           </Link>
 
           <div className="sports-nav-links">
-            <a href="#live">Live Now</a>
-            <a href="#points">Points Table</a>
+            {publicSettings.liveScores !== false && <a href="#live">Live Now</a>}
+            {publicSettings.pointTable !== false && <a href="#points">Points Table</a>}
             <a href="#sports-list">Competitions</a>
-            <a href="#schedule">Schedule</a>
-            <a href="#draws">Draws</a>
-            <a href="#results">Results</a>
+            {publicSettings.schedule !== false && <a href="#schedule">Schedule</a>}
+            {publicSettings.draws !== false && <a href="#draws">Draws</a>}
+            {publicSettings.results !== false && <a href="#results">Results</a>}
+            {publicSettings.medalists !== false && <a href="#winners">Winners</a>}
 
             <Link to="/admin" className="sports-nav-btn admin">
               Sports Admin
@@ -818,10 +876,11 @@ function SportsLanding() {
           LIVE NOW
       =================================================== */}
 
-      <section
-        className="sports-section"
-        id="live"
-      >
+      {publicSettings.liveScores !== false && (
+        <section
+          className="sports-section"
+          id="live"
+        >
 
         <div className="section-heading">
 
@@ -903,16 +962,18 @@ function SportsLanding() {
         )}
 
       </section>
+      )}
 
 
       {/* ===================================================
           POINT TABLE
       =================================================== */}
 
-      <section
-        className="sports-section points-section"
-        id="points"
-      >
+      {publicSettings.pointTable !== false && (
+        <section
+          className="sports-section points-section"
+          id="points"
+        >
 
         <div className="section-heading">
 
@@ -1072,6 +1133,7 @@ function SportsLanding() {
         </div>
 
       </section>
+      )}
 
 
       {/* ===================================================
@@ -1328,10 +1390,11 @@ function SportsLanding() {
 
 
       {/* ===================================================
-          UPCOMING MATCHES
+          UPCOMING MATCHES (SCHEDULE)
       =================================================== */}
 
-      <section className="sports-section upcoming-section">
+      {publicSettings.schedule !== false && (
+        <section className="sports-section upcoming-section" id="schedule">
 
         <div className="section-heading">
 
@@ -1411,16 +1474,18 @@ function SportsLanding() {
         </div>
 
       </section>
+      )}
 
 
       {/* ===================================================
           DRAW LOTS
       =================================================== */}
 
-      <section
-        className="sports-section lots-section"
-        id="draws"
-      >
+      {publicSettings.draws !== false && (
+        <section
+          className="sports-section lots-section"
+          id="draws"
+        >
 
         <div className="section-heading">
 
@@ -1554,6 +1619,185 @@ function SportsLanding() {
 
                 </div>
 
+                {/* OFFICIAL PODIUM MEDALISTS */}
+                {currentDraw.medalists && (currentDraw.medalists.gold || currentDraw.medalists.silver || currentDraw.medalists.bronze || currentDraw.medalists.fourth) && (
+                  <div className="draw-podium-card">
+                    <div className="draw-podium-header">
+                      <h4>🏆 TOURNAMENT MEDALISTS</h4>
+                      <p>Official podium finishers & department championship points</p>
+                    </div>
+                    <div className="draw-podium-grid">
+                      <div className="draw-podium-item gold">
+                        <span className="medal-icon">🥇</span>
+                        <div className="medal-label">Gold Medalist</div>
+                        <strong className="medal-winner">{currentDraw.medalists.gold?.name || "TBD"}</strong>
+                        <small className="medal-dept">{currentDraw.medalists.gold?.departmentName || "—"}</small>
+                      </div>
+                      <div className="draw-podium-item silver">
+                        <span className="medal-icon">🥈</span>
+                        <div className="medal-label">Silver Medalist</div>
+                        <strong className="medal-winner">{currentDraw.medalists.silver?.name || "TBD"}</strong>
+                        <small className="medal-dept">{currentDraw.medalists.silver?.departmentName || "—"}</small>
+                      </div>
+                      <div className="draw-podium-item bronze">
+                        <span className="medal-icon">🥉</span>
+                        <div className="medal-label">Bronze Medalist</div>
+                        <strong className="medal-winner">{currentDraw.medalists.bronze?.name || "TBD"}</strong>
+                        <small className="medal-dept">{currentDraw.medalists.bronze?.departmentName || "—"}</small>
+                      </div>
+                      {currentDraw.medalists.fourth && (
+                        <div className="draw-podium-item fourth">
+                          <span className="medal-icon">🎖️</span>
+                          <div className="medal-label">Fourth Place</div>
+                          <strong className="medal-winner">{currentDraw.medalists.fourth.name || "TBD"}</strong>
+                          <small className="medal-dept">{currentDraw.medalists.fourth.departmentName || "—"}</small>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* GROUP STAGE STANDINGS FOR TEAM EVENTS */}
+                {publicSettings.groupStandings !== false && currentDraw.isTeam && currentDraw.groupStandings && (currentDraw.groupStandings.groupA?.length > 0 || currentDraw.groupStandings.groupB?.length > 0) && (
+                  <div className="draw-groups-section">
+                    <div className="draw-groups-header">
+                      <h4>📊 GROUP STAGE STANDINGS</h4>
+                      <p>Round-Robin fixtures (Win = 2 pts, Draw = 1 pt, Loss = 0 pts). Top 2 teams from each group qualify for Semifinals.</p>
+                    </div>
+                    <div className="draw-groups-grid">
+                      {/* Group A */}
+                      <div className="draw-group-box">
+                        <div className="draw-group-title group-a">
+                          <span>GROUP A</span>
+                          <small>Rank 1 vs Group B #2 in Semifinals</small>
+                        </div>
+                        <div className="table-wrapper">
+                          <table className="points-table draw-table">
+                            <thead>
+                              <tr>
+                                <th>#</th>
+                                <th>Team</th>
+                                <th>Dept</th>
+                                <th>P</th>
+                                <th>W</th>
+                                <th>D</th>
+                                <th>L</th>
+                                <th>Pts</th>
+                                <th>SD</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(currentDraw.groupStandings.groupA || []).map((row) => (
+                                <tr key={row.entryId} className={row.qualified ? "row-qualified" : ""}>
+                                  <td className="rank-number">#{row.rank}</td>
+                                  <td><strong>{row.entryName}</strong></td>
+                                  <td>{row.departmentName}</td>
+                                  <td>{row.played}</td>
+                                  <td>{row.won}</td>
+                                  <td>{row.drawn}</td>
+                                  <td>{row.lost}</td>
+                                  <td className="total-points">{row.points}</td>
+                                  <td>{row.scoreDiff > 0 ? `+${row.scoreDiff}` : row.scoreDiff}</td>
+                                  <td>
+                                    {row.qualified ? (
+                                      <span className="badge-qualified">Top 2 (SF)</span>
+                                    ) : (
+                                      <span className="badge-neutral">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Group B */}
+                      <div className="draw-group-box">
+                        <div className="draw-group-title group-b">
+                          <span>GROUP B</span>
+                          <small>Rank 1 vs Group A #2 in Semifinals</small>
+                        </div>
+                        <div className="table-wrapper">
+                          <table className="points-table draw-table">
+                            <thead>
+                              <tr>
+                                <th>#</th>
+                                <th>Team</th>
+                                <th>Dept</th>
+                                <th>P</th>
+                                <th>W</th>
+                                <th>D</th>
+                                <th>L</th>
+                                <th>Pts</th>
+                                <th>SD</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(currentDraw.groupStandings.groupB || []).map((row) => (
+                                <tr key={row.entryId} className={row.qualified ? "row-qualified" : ""}>
+                                  <td className="rank-number">#{row.rank}</td>
+                                  <td><strong>{row.entryName}</strong></td>
+                                  <td>{row.departmentName}</td>
+                                  <td>{row.played}</td>
+                                  <td>{row.won}</td>
+                                  <td>{row.drawn}</td>
+                                  <td>{row.lost}</td>
+                                  <td className="total-points">{row.points}</td>
+                                  <td>{row.scoreDiff > 0 ? `+${row.scoreDiff}` : row.scoreDiff}</td>
+                                  <td>
+                                    {row.qualified ? (
+                                      <span className="badge-qualified">Top 2 (SF)</span>
+                                    ) : (
+                                      <span className="badge-neutral">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+
+                {/* NON-TEAM BYE ALLOCATIONS BANNER */}
+                {!currentDraw.isTeam && currentDraw.byesCount > 0 && (
+                  <div
+                    style={{
+                      background: "rgba(59, 130, 246, 0.1)",
+                      border: "1px solid rgba(59, 130, 246, 0.3)",
+                      borderRadius: "10px",
+                      padding: "14px 18px",
+                      marginBottom: "20px",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#60a5fa", fontWeight: "700", marginBottom: "8px" }}>
+                      <span>🎁 Knockout Byes Allocated ({currentDraw.byesCount}):</span>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                      {(currentDraw.byeEntries || []).map((b) => (
+                        <span
+                          key={b.id}
+                          style={{
+                            background: "rgba(59, 130, 246, 0.2)",
+                            color: "#bfdbfe",
+                            padding: "4px 10px",
+                            borderRadius: "16px",
+                            fontSize: "0.8rem",
+                            fontWeight: "600",
+                          }}
+                        >
+                          {b.name || `Entry #${b.id}`} {b.department ? `(${b.department})` : ""} ➔ Advanced
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {currentDraw.rounds?.map(
                   (round) => (
@@ -1593,43 +1837,51 @@ function SportsLanding() {
                             >
 
                               <div className="draw-match-number">
-
-                                MATCH{" "}
-                                {index + 1}
-
+                                <span>{match.matchNumber || `MATCH ${index + 1}`}</span>
+                                {(match.scheduledAt || match.venue) && (
+                                  <div style={{ fontSize: "0.75rem", color: "#9ca3af", fontWeight: "normal", marginTop: "2px" }}>
+                                    {match.scheduledAt && (
+                                      <span style={{ marginRight: "8px" }}>
+                                        📅 {new Date(match.scheduledAt).toLocaleString("en-IN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                                      </span>
+                                    )}
+                                    {match.venue && <span>📍 {match.venue}</span>}
+                                  </div>
+                                )}
                               </div>
 
 
-                              <div className="draw-player">
-
-                                {getMatchEntryName(
-                                  match,
-                                  "A"
+                              <div className={`draw-player ${match.winnerId && match.winnerId === match.entryAId ? "draw-winner" : ""}`}>
+                                <span>{getMatchEntryName(match, "A")}</span>
+                                {match.entryA?.department?.name && (
+                                  <small className="draw-dept">({match.entryA.department.name})</small>
                                 )}
-
+                                {match.score && (
+                                  <strong className="draw-score-val">{match.score.scoreA ?? 0}</strong>
+                                )}
                               </div>
 
 
                               <div className="draw-vs">
-                                VS
+                                {match.isDraw ? "DRAW" : "VS"}
                               </div>
 
 
-                              <div className="draw-player">
-
-                                {getMatchEntryName(
-                                  match,
-                                  "B"
+                              <div className={`draw-player ${match.winnerId && match.winnerId === match.entryBId ? "draw-winner" : ""}`}>
+                                <span>{getMatchEntryName(match, "B")}</span>
+                                {match.entryB?.department?.name && (
+                                  <small className="draw-dept">({match.entryB.department.name})</small>
                                 )}
-
+                                {match.score && (
+                                  <strong className="draw-score-val">{match.score.scoreB ?? 0}</strong>
+                                )}
                               </div>
 
 
                               <div className="draw-match-status">
-
-                                {match.status ||
-                                  "UPCOMING"}
-
+                                <span className={`status-pill ${String(match.status || "UPCOMING").toLowerCase()}`}>
+                                  {match.status || "UPCOMING"}
+                                </span>
                               </div>
 
                             </div>
@@ -1653,16 +1905,18 @@ function SportsLanding() {
         )}
 
       </section>
+      )}
 
 
       {/* ===================================================
           RESULTS
       =================================================== */}
 
-      <section
-        className="sports-section results-section"
-        id="results"
-      >
+      {publicSettings.results !== false && (
+        <section
+          className="sports-section results-section"
+          id="results"
+        >
 
         <div className="section-heading">
 
@@ -1850,16 +2104,18 @@ function SportsLanding() {
         )}
 
       </section>
+      )}
 
 
       {/* ===================================================
           WINNERS
       =================================================== */}
 
-      <section
-        className="sports-section winners-section"
-        id="winners"
-      >
+      {publicSettings.medalists !== false && (
+        <section
+          className="sports-section winners-section"
+          id="winners"
+        >
 
         <div className="section-heading">
 
@@ -1984,6 +2240,7 @@ function SportsLanding() {
         )}
 
       </section>
+      )}
 
 
       {/* ===================================================
